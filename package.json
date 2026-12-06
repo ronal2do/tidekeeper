@@ -22,5 +22,7 @@
     "esbuild": "^0.25.12",
     "pg": "^8.23.1",
     "typescript": "^5.9.3"
-  }
+  },
+  "license": "MIT",
+  "repository": "github:ronal2do/tidekeeper"
 }
