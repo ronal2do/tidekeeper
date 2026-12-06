@@ -2,7 +2,7 @@
 // The dialect modules (and their bundled drivers) load on first use.
 import type { Dialect, PreviewOptions, RunOptions } from './dialects/common'
 import { withTunnel } from './tunnel'
-import type { DbKind, Target } from './types'
+import type { DbKind, RowEdit, Target } from './types'
 
 export type { ColumnMap, PreviewOptions, RunOptions } from './dialects/common'
 
@@ -33,3 +33,9 @@ export const importRows = (t: Target, schema: string, table: string, columns: st
   return using(t, (d, x) => d.insert(x, schema, table, columns, rows))
 }
 export const testConnection = (t: Target) => using(t, (d, x) => d.version(x))
+export const applyEdits = (t: Target, schema: string, table: string, edits: RowEdit[], dryRun = false) => {
+  if (!edits.length) throw new Error('There are no changes to apply.')
+  // Writing SQL out needs no connection.
+  if (dryRun) return dialects[t.kind as Exclude<DbKind, 'unknown'>]().then((d) => d.apply(t, schema, table, edits, true))
+  return using(t, (d, x) => d.apply(x, schema, table, edits))
+}

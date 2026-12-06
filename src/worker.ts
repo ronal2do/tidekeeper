@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { discover, resolveWorkspaceUrl, withReason, kindOf } from './discover'
-import { importRows, listColumns, listTables, previewTable, queryPage, runQuery, tableStructure, testConnection } from './drivers'
+import { applyEdits, importRows, listColumns, listTables, previewTable, queryPage, runQuery, tableStructure, testConnection } from './drivers'
 import { describe, formFromTarget, formFromUrl, parseSecret, targetFromForm } from './forms'
 import type { Connection, ConnectionForm, Target } from './types'
 
@@ -142,6 +142,12 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('query.page', async ({ id, sql, limit, offset }) => queryPage(await targetFor(orca, id), sql, limit, offset))
 
   orca.panels.handle('table.structure', async ({ id, schema, table }) => tableStructure(await targetFor(orca, id), schema, table))
+
+  orca.panels.handle('table.apply', async ({ id, schema, table, edits, dryRun }) => {
+    const { target, conn } = await resolve(orca, id)
+    if (!dryRun && conn?.readOnly) throw new Error(`${conn.name} is in read-only mode; edit the connection to change data.`)
+    return applyEdits(target, schema, table, edits, dryRun)
+  })
 
   orca.panels.handle('table.import', async ({ id, schema, table, columns, rows }) => {
     const { target, conn } = await resolve(orca, id)

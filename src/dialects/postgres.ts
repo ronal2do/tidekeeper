@@ -3,6 +3,9 @@ import { readFileSync } from 'node:fs'
 import type { TableStructure, Target } from '../types'
 import {
   addColumn,
+  checkTouched,
+  editStatements,
+  sqlLiteral,
   clampLimit,
   clampOffset,
   CONNECT_TIMEOUT_MS,
@@ -173,6 +176,31 @@ export const postgres: Dialect = {
       }
     }),
 
+  apply: (t, schema, table, edits, dryRun) => {
+    const target = `${quote(schema)}.${quote(table)}`
+    if (dryRun) {
+      const sql = editStatements(edits, target, quote, (_, v) => sqlLiteral(v)).map((s) => `${s.text};`).join('\n')
+      return Promise.resolve({ affected: 0, sql })
+    }
+    const statements = editStatements(edits, target, quote, (n) => `$${n}`)
+    return withPg(t, async (client) => {
+      await client.query('BEGIN')
+      try {
+        let affected = 0
+        for (const [i, s] of statements.entries()) {
+          const res = await client.query(s.text, s.params)
+          checkTouched(s, res.rowCount ?? 0, i)
+          affected += res.rowCount ?? 0
+        }
+        await client.query('COMMIT')
+        return { affected, sql: '' }
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {})
+        throw error
+      }
+    })
+  },
+
   version: async (t) => {
     const res = await run(t, 'SELECT version()', { limit: 1 })
     const v = String(res.rows[0]?.[0] ?? '')
@@ -209,6 +237,20 @@ async function structure(client: PgClient, schema: string, table: string): Promi
       ORDER BY contype = 'p' DESC, conname`,
     [rel]
   )
+  const fks = await client.query<{ name: string; definition: string; cols: string[]; ref_schema: string; ref_table: string; ref_cols: string[] }>(
+    `SELECT c.conname AS name, pg_get_constraintdef(c.oid) AS definition,
+            ARRAY(SELECT a.attname::text FROM unnest(c.conkey) WITH ORDINALITY k(n, o)
+                  JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.n ORDER BY k.o) AS cols,
+            nr.nspname::text AS ref_schema, r.relname::text AS ref_table,
+            ARRAY(SELECT a.attname::text FROM unnest(c.confkey) WITH ORDINALITY k(n, o)
+                  JOIN pg_attribute a ON a.attrelid = c.confrelid AND a.attnum = k.n ORDER BY k.o) AS ref_cols
+       FROM pg_constraint c
+       JOIN pg_class r ON r.oid = c.confrelid
+       JOIN pg_namespace nr ON nr.oid = r.relnamespace
+      WHERE c.conrelid = $1::regclass AND c.contype = 'f'
+      ORDER BY c.conname`,
+    [rel]
+  )
   const ddl = [
     `CREATE TABLE ${rel} (`,
     [
@@ -222,7 +264,14 @@ async function structure(client: PgClient, schema: string, table: string): Promi
   return {
     columns: columns.rows,
     indexes: indexes.rows.map((i) => ({ name: i.name, unique: i.unique, definition: i.definition })),
-    foreignKeys: constraints.rows.filter((c) => c.type === 'f').map((c) => ({ name: c.name, definition: c.definition })),
+    foreignKeys: fks.rows.map((k) => ({
+      name: k.name,
+      definition: k.definition,
+      columns: k.cols,
+      refSchema: k.ref_schema,
+      refTable: k.ref_table,
+      refColumns: k.ref_cols
+    })),
     ddl
   }
 }

@@ -1,7 +1,7 @@
 // What every database dialect shares: turning driver values into grid cells, limits, and the
 // contract each dialect module fulfils. Every call opens its own connection and closes it: the
 // worker can stop between requests.
-import type { Cell, QueryResult, TableRef, TableStructure, Target } from '../types'
+import type { Cell, QueryResult, RowEdit, TableRef, TableStructure, Target } from '../types'
 
 export const DEFAULT_LIMIT = 200
 export const MAX_LIMIT = 1000
@@ -35,6 +35,8 @@ export interface Dialect {
   /** Inserts rows in one transaction: all of them or none. */
   insert(t: Target, schema: string, table: string, columns: string[], rows: (string | null)[][]): Promise<{ inserted: number }>
   version(t: Target): Promise<string>
+  /** Applies staged edits in one transaction, or with `dryRun` only writes them out as SQL. */
+  apply(t: Target, schema: string, table: string, edits: RowEdit[], dryRun?: boolean): Promise<{ affected: number; sql: string }>
 }
 
 export function toCell(v: unknown, full = false): Cell {
@@ -105,5 +107,58 @@ export function resultOf(
     truncated: rows.length > limit,
     ms: Date.now() - started,
     command: opts.command ?? 'SELECT'
+  }
+}
+
+// ---- Staged edits ------------------------------------------------------------------------------
+
+export type Statement = { text: string; params: Cell[]; /** Rows it must touch: 1 for a keyed update or delete. */ expect?: number }
+
+/**
+ * Statements for staged edits. `placeholder` writes the n-th parameter (`$1`, `?`, `@p1`) or,
+ * for Copy as SQL, the value itself as a literal.
+ */
+export function editStatements(
+  edits: RowEdit[],
+  target: string,
+  quote: (name: string) => string,
+  placeholder: (n: number, value: Cell) => string,
+  defaultValues = 'DEFAULT VALUES'
+): Statement[] {
+  return edits.map((e) => {
+    const params: Cell[] = []
+    const p = (v: Cell) => {
+      params.push(v)
+      return placeholder(params.length, v)
+    }
+    const where = (key: Record<string, Cell>) =>
+      Object.entries(key)
+        .map(([c, v]) => (v === null ? `${quote(c)} IS NULL` : `${quote(c)} = ${p(v)}`))
+        .join(' AND ')
+    if (e.op === 'update') {
+      const set = Object.entries(e.set).map(([c, v]) => `${quote(c)} = ${p(v)}`)
+      return { text: `UPDATE ${target} SET ${set.join(', ')} WHERE ${where(e.key)}`, params, expect: 1 }
+    }
+    if (e.op === 'delete') return { text: `DELETE FROM ${target} WHERE ${where(e.key)}`, params, expect: 1 }
+    const cols = Object.keys(e.values)
+    if (!cols.length) return { text: `INSERT INTO ${target} ${defaultValues}`, params }
+    return { text: `INSERT INTO ${target} (${cols.map(quote).join(', ')}) VALUES (${cols.map((c) => p(e.values[c])).join(', ')})`, params }
+  })
+}
+
+/** A value written into SQL text, for Copy as SQL. */
+export function sqlLiteral(v: Cell, opts: { booleans?: 'words' | 'digits'; nPrefix?: boolean } = {}): string {
+  if (v === null) return 'NULL'
+  if (typeof v === 'number') return String(v)
+  if (typeof v === 'boolean') return opts.booleans === 'digits' ? (v ? '1' : '0') : v ? 'TRUE' : 'FALSE'
+  return `${opts.nPrefix ? 'N' : ''}'${v.replace(/'/g, "''")}'`
+}
+
+/** Says which staged edit no longer matched one row, so the transaction rolls back with a reason. */
+export function checkTouched(s: Statement, touched: number, index: number): void {
+  if (s.expect !== undefined && touched !== s.expect) {
+    throw new Error(
+      `Change ${index + 1} touched ${touched} rows instead of 1 (${s.text.split(' WHERE ')[0]}…): the row changed or is gone. Nothing was applied.`
+    )
   }
 }

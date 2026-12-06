@@ -3,6 +3,9 @@ import { sqlitePath } from '../discover'
 import type { QueryResult, Target } from '../types'
 import {
   addColumn,
+  checkTouched,
+  editStatements,
+  sqlLiteral,
   clampLimit,
   clampOffset,
   MAX_LIMIT,
@@ -117,10 +120,28 @@ export const sqlite: Dialect = {
         const cols = all('SELECT name FROM pragma_index_info(?)', i.name).map((c) => String(c.name))
         return { name: String(i.name), unique: Boolean(i.u), definition: `(${cols.join(', ')})` }
       })
-      const foreignKeys = all('SELECT id, "from" AS f, "table" AS t, "to" AS c FROM pragma_foreign_key_list(?)', table).map((k) => ({
-        name: `fk_${k.id}`,
-        definition: `FOREIGN KEY (${k.f}) REFERENCES ${k.t}(${k.c ?? ''})`
-      }))
+      // One pragma row per column; rows sharing an id are one key. A missing `to` means the
+      // referenced table's primary key.
+      const byId = new Map<number, { f: string[]; t: string; c: string[] }>()
+      for (const k of all('SELECT id, "from" AS f, "table" AS t, "to" AS c FROM pragma_foreign_key_list(?) ORDER BY id, seq', table)) {
+        const entry = byId.get(Number(k.id)) ?? { f: [], t: String(k.t), c: [] }
+        entry.f.push(String(k.f))
+        if (k.c !== null) entry.c.push(String(k.c))
+        byId.set(Number(k.id), entry)
+      }
+      const foreignKeys = [...byId.entries()].map(([id, k]) => {
+        const refColumns = k.c.length
+          ? k.c
+          : all('SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk', k.t).map((r) => String(r.name))
+        return {
+          name: `fk_${id}`,
+          definition: `FOREIGN KEY (${k.f.join(', ')}) REFERENCES ${k.t}(${refColumns.join(', ')})`,
+          columns: k.f,
+          refSchema: 'main',
+          refTable: k.t,
+          refColumns
+        }
+      })
       // SQLite keeps each object's original CREATE statement.
       const ddl = all("SELECT sql FROM sqlite_master WHERE tbl_name = ? AND sql IS NOT NULL ORDER BY type = 'table' DESC, name", table)
         .map((r) => `${r.sql};`)
@@ -140,6 +161,34 @@ export const sqlite: Dialect = {
         for (const row of rows) insert.run(...row)
         db.prepare('COMMIT').run()
         return { inserted: rows.length }
+      } catch (error) {
+        db.prepare('ROLLBACK').run()
+        throw error
+      }
+    } finally {
+      db.close()
+    }
+  },
+
+  apply: async (t, _schema, table, edits, dryRun) => {
+    if (dryRun) {
+      const sql = editStatements(edits, quote(table), quote, (_, v) => sqlLiteral(v, { booleans: 'digits' })).map((s) => `${s.text};`).join('\n')
+      return { affected: 0, sql }
+    }
+    const statements = editStatements(edits, quote(table), quote, () => '?')
+    const db = await open(t, false)
+    try {
+      db.prepare('BEGIN').run()
+      try {
+        let affected = 0
+        for (const [i, s] of statements.entries()) {
+          // SQLite binds numbers, strings and NULL; booleans go in as 1 and 0.
+          const info = db.prepare(s.text).run(...s.params.map((v) => (typeof v === 'boolean' ? Number(v) : v)))
+          checkTouched(s, Number(info.changes), i)
+          affected += Number(info.changes)
+        }
+        db.prepare('COMMIT').run()
+        return { affected, sql: '' }
       } catch (error) {
         db.prepare('ROLLBACK').run()
         throw error

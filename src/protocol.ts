@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Connection, ConnectionForm, QueryResult, TableRef, TableStructure } from './types'
+import type { Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure } from './types'
 
 declare module 'orca' {
   interface PluginRequests {
@@ -46,6 +46,11 @@ declare module 'orca' {
     /** A page of a SELECT's result with whole values, for exporting it. */
     'query.page': { input: { id: string; sql: string; limit: number; offset: number }; output: QueryResult }
     'table.structure': { input: { id: string; schema: string; table: string }; output: TableStructure }
+    /** Applies staged edits in one transaction, or with `dryRun` only answers them as SQL. */
+    'table.apply': {
+      input: { id: string; schema: string; table: string; edits: RowEdit[]; dryRun?: boolean }
+      output: { affected: number; sql: string }
+    }
     /** Inserts one batch in one transaction; refused on a read-only connection. */
     'table.import': {
       input: { id: string; schema: string; table: string; columns: string[]; rows: (string | null)[][] }

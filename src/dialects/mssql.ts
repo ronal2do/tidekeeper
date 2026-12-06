@@ -5,6 +5,9 @@ import { readFileSync } from 'node:fs'
 import type { QueryResult, TableStructure, Target } from '../types'
 import {
   addColumn,
+  checkTouched,
+  editStatements,
+  sqlLiteral,
   clampLimit,
   clampOffset,
   CONNECT_TIMEOUT_MS,
@@ -262,6 +265,35 @@ export const mssql: Dialect = {
       }
     }),
 
+  apply: async (t, schema, table, edits, dryRun) => {
+    const target = `${quote(schema)}.${quote(table)}`
+    if (dryRun) {
+      const sql = editStatements(edits, target, quote, (_, v) => sqlLiteral(v, { booleans: 'digits', nPrefix: true })).map((s) => `${s.text};`).join('\n')
+      return { affected: 0, sql }
+    }
+    const statements = editStatements(edits, target, quote, (n) => `@p${n}`)
+    return withPool(t, async (pool, sql) => {
+      const tx = new sql.Transaction(pool)
+      await tx.begin()
+      try {
+        let affected = 0
+        for (const [i, s] of statements.entries()) {
+          const request = tx.request()
+          s.params.forEach((v, n) => request.input(`p${n + 1}`, v))
+          const res = await request.query(s.text)
+          const touched = res.rowsAffected.reduce((a, b) => a + b, 0)
+          checkTouched(s, touched, i)
+          affected += touched
+        }
+        await tx.commit()
+        return { affected, sql: '' }
+      } catch (error) {
+        await tx.rollback().catch(() => {})
+        throw error
+      }
+    })
+  },
+
   version: (t) =>
     withPool(t, async (pool) => {
       const [[v]] = await rowsOf(pool, 'SELECT @@VERSION')
@@ -300,7 +332,7 @@ async function structure(pool: Pool, schema: string, table: string): Promise<Tab
   )
   const fks = await rowsOf(
     pool,
-    `SELECT fk.name, STRING_AGG(pc.name, ', '), OBJECT_SCHEMA_NAME(fk.referenced_object_id) + '.' + OBJECT_NAME(fk.referenced_object_id), STRING_AGG(rc.name, ', ')
+    `SELECT fk.name, STRING_AGG(pc.name, ', '), OBJECT_SCHEMA_NAME(fk.referenced_object_id), OBJECT_NAME(fk.referenced_object_id), STRING_AGG(rc.name, ', ')
        FROM sys.foreign_keys fk
        JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id = fk.object_id
        JOIN sys.columns pc ON pc.object_id = fkc.parent_object_id AND pc.column_id = fkc.parent_column_id
@@ -317,7 +349,14 @@ async function structure(pool: Pool, schema: string, table: string): Promise<Tab
     pk: Number(pk) === 1
   }))
   const idx = indexes.map(([name, unique, primary, list]) => ({ name: String(name), unique: Boolean(unique), primary: Boolean(primary), list: String(list) }))
-  const foreignKeys = fks.map(([name, from, ref, to]) => ({ name: String(name), definition: `FOREIGN KEY (${from}) REFERENCES ${ref}(${to})` }))
+  const foreignKeys = fks.map(([name, from, refSchema, refTable, to]) => ({
+    name: String(name),
+    definition: `FOREIGN KEY (${from}) REFERENCES ${refSchema}.${refTable}(${to})`,
+    columns: String(from).split(', '),
+    refSchema: String(refSchema),
+    refTable: String(refTable),
+    refColumns: String(to).split(', ')
+  }))
   // SQL Server has no SHOW CREATE TABLE; rebuild it from the catalog.
   const pk = idx.find((i) => i.primary)
   const ddl = [

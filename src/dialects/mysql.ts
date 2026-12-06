@@ -4,6 +4,9 @@ import { readFileSync } from 'node:fs'
 import type { QueryResult, TableStructure, Target } from '../types'
 import {
   addColumn,
+  checkTouched,
+  editStatements,
+  sqlLiteral,
   clampLimit,
   clampOffset,
   CONNECT_TIMEOUT_MS,
@@ -70,6 +73,15 @@ function close(conn: Conn): void {
 function exec(conn: Conn, sql: string, params: unknown[] = []): Promise<unknown[][]> {
   return new Promise((resolve, reject) =>
     conn.query({ sql, values: params, rowsAsArray: true, timeout: STATEMENT_TIMEOUT_MS }, (err, rows) => (err ? reject(err) : resolve(rows as unknown[][])))
+  )
+}
+
+/** Runs an INSERT, UPDATE or DELETE and answers how many rows it matched. */
+function execDml(conn: Conn, sql: string, params: unknown[]): Promise<number> {
+  return new Promise((resolve, reject) =>
+    conn.query({ sql, values: params, timeout: STATEMENT_TIMEOUT_MS }, (err, res) =>
+      err ? reject(err) : resolve((res as { affectedRows?: number }).affectedRows ?? 0)
+    )
   )
 }
 
@@ -204,6 +216,31 @@ export const mysql: Dialect = {
       }
     }),
 
+  apply: async (t, schema, table, edits, dryRun) => {
+    const target = `${quote(schema)}.${quote(table)}`
+    if (dryRun) {
+      const sql = editStatements(edits, target, quote, (_, v) => sqlLiteral(v), '() VALUES ()').map((s) => `${s.text};`).join('\n')
+      return { affected: 0, sql }
+    }
+    const statements = editStatements(edits, target, quote, () => '?', '() VALUES ()')
+    return withConn(t, async (conn) => {
+      await exec(conn, 'START TRANSACTION')
+      try {
+        let affected = 0
+        for (const [i, s] of statements.entries()) {
+          const touched = await execDml(conn, s.text, s.params)
+          checkTouched(s, touched, i)
+          affected += touched
+        }
+        await exec(conn, 'COMMIT')
+        return { affected, sql: '' }
+      } catch (error) {
+        await exec(conn, 'ROLLBACK').catch(() => {})
+        throw error
+      }
+    })
+  },
+
   version: (t) =>
     withConn(t, async (conn) => {
       const [[v]] = await exec(conn, 'SELECT VERSION()')
@@ -228,11 +265,11 @@ async function structure(conn: Conn, schema: string, table: string): Promise<Tab
   )
   const fks = await exec(
     conn,
-    `SELECT constraint_name, GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ', '), referenced_table_name,
+    `SELECT constraint_name, GROUP_CONCAT(column_name ORDER BY ordinal_position SEPARATOR ', '), referenced_table_schema, referenced_table_name,
             GROUP_CONCAT(referenced_column_name ORDER BY ordinal_position SEPARATOR ', ')
        FROM information_schema.key_column_usage
       WHERE table_schema = ? AND table_name = ? AND referenced_table_name IS NOT NULL
-      GROUP BY constraint_name, referenced_table_name ORDER BY constraint_name`,
+      GROUP BY constraint_name, referenced_table_schema, referenced_table_name ORDER BY constraint_name`,
     [schema, table]
   )
   const [[, ddl]] = await exec(conn, `SHOW CREATE TABLE ${quote(schema)}.${quote(table)}`)
@@ -245,7 +282,14 @@ async function structure(conn: Conn, schema: string, table: string): Promise<Tab
       pk: key === 'PRI'
     })),
     indexes: indexes.map(([name, nonUnique, cols]) => ({ name: String(name), unique: Number(nonUnique) === 0, definition: `(${cols})` })),
-    foreignKeys: fks.map(([name, cols, refTable, refCols]) => ({ name: String(name), definition: `FOREIGN KEY (${cols}) REFERENCES ${refTable}(${refCols})` })),
+    foreignKeys: fks.map(([name, cols, refSchema, refTable, refCols]) => ({
+      name: String(name),
+      definition: `FOREIGN KEY (${cols}) REFERENCES ${refTable}(${refCols})`,
+      columns: String(cols).split(', '),
+      refSchema: String(refSchema),
+      refTable: String(refTable),
+      refColumns: String(refCols).split(', ')
+    })),
     ddl: `${ddl};`
   }
 }

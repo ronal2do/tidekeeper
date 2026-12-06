@@ -251,3 +251,30 @@ test('builds an SSH tunnel with a bastion, and keeps saved SSH passwords on edit
   assert.throws(() => targetFromForm({ ...form, mode: 'url', url: 'mysql://a@b/c' }), /Host and port/)
   assert.throws(() => targetFromForm({ ...form, kind: 'mssql', mode: 'url', url: 'mysql://a@b/c', ssh: false }), /SQL Server URL starting with sqlserver/)
 })
+
+test('applies staged edits in one transaction, writes them as SQL, and reads foreign keys', async () => {
+  const worker = await mountWorker(main, { host: hostFor(await workspaceWithDb()) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  await worker.request('query.run', { id, sql: 'CREATE TABLE calves (id INTEGER PRIMARY KEY, pod_id INTEGER REFERENCES pods)', allowWrite: true })
+  const s = await worker.request('table.structure', { id, schema: 'main', table: 'calves' })
+  assert.deepEqual(s.foreignKeys.map((k) => [k.columns, k.refTable, k.refColumns]), [[['pod_id'], 'pods', ['id']]])
+
+  const edits = [
+    { op: 'update' as const, key: { id: 1 }, set: { name: "O'Hara", size: '30' } },
+    { op: 'insert' as const, values: { name: 'Q', size: null } },
+    { op: 'delete' as const, key: { id: 2 } }
+  ]
+  const dry = await worker.request('table.apply', { id, schema: 'main', table: 'pods', edits, dryRun: true })
+  assert.equal(dry.sql, `UPDATE "pods" SET "name" = 'O''Hara', "size" = '30' WHERE "id" = 1;\nINSERT INTO "pods" ("name", "size") VALUES ('Q', NULL);\nDELETE FROM "pods" WHERE "id" = 2;`)
+  assert.equal((await worker.request('table.apply', { id, schema: 'main', table: 'pods', edits })).affected, 3)
+  const rows = await worker.request('query.run', { id, sql: 'SELECT name FROM pods ORDER BY id' })
+  assert.deepEqual(rows.rows.map((r) => r[0]), ["O'Hara", 'L', 'Q'])
+
+  // A key that no longer matches rolls everything back.
+  await assert.rejects(
+    worker.request('table.apply', { id, schema: 'main', table: 'pods', edits: [{ op: 'update', key: { id: 1 }, set: { name: 'x' } }, { op: 'delete', key: { id: 99 } }] }),
+    /touched 0 rows/
+  )
+  assert.equal((await worker.request('query.run', { id, sql: 'SELECT name FROM pods WHERE id = 1' })).rows[0][0], "O'Hara")
+  await worker.deactivate()
+})

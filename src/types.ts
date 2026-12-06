@@ -20,10 +20,25 @@ export interface Connection {
 /** Every database Tidekeeper can open; `unknown` is a URL it does not recognise. */
 export type DbKind = 'postgres' | 'cockroach' | 'mysql' | 'mariadb' | 'mssql' | 'sqlite' | 'unknown'
 
+export interface ForeignKey {
+  name: string
+  definition: string
+  columns: string[]
+  refSchema: string
+  refTable: string
+  refColumns: string[]
+}
+
+/** One staged change to a table's rows; `key` holds the primary key's values as they were read. */
+export type RowEdit =
+  | { op: 'update'; key: Record<string, Cell>; set: Record<string, Cell> }
+  | { op: 'delete'; key: Record<string, Cell> }
+  | { op: 'insert'; values: Record<string, Cell> }
+
 export interface TableStructure {
   columns: { name: string; type: string; nullable: boolean; default: string | null; pk: boolean }[]
   indexes: { name: string; unique: boolean; definition: string }[]
-  foreignKeys: { name: string; definition: string }[]
+  foreignKeys: ForeignKey[]
   ddl: string
 }
 
