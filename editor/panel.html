@@ -5,28 +5,30 @@
     <link rel="stylesheet" href="./editor.css" />
   </head>
   <body class="panel">
-    <nav class="tabs" role="tablist" aria-label="Tidekeeper">
-      <button role="tab" data-view="connections" aria-selected="true">Connections</button>
-      <button role="tab" data-view="tables" aria-selected="false">Tables</button>
-      <button role="tab" data-view="sql" aria-selected="false">SQL</button>
-    </nav>
     <section id="view-connections" class="view active"><p class="pad muted">Looking for databases…</p></section>
-    <section id="view-tables" class="view"></section>
-    <section id="view-sql" class="view">
-      <div class="bar">
-        <select id="conn" aria-label="Database"></select>
-        <button id="run" class="primary" title="Run the statement under the cursor, or the selection (Ctrl+Enter)">
-          ▶ Run <kbd>Ctrl+Enter</kbd>
-        </button>
-        <label class="write" title="Off: statements run read-only and writes are refused">
-          <input id="write" type="checkbox" /> Allow writes
-        </label>
-        <button id="csv" disabled>Export CSV</button>
-        <span id="status" data-tone="muted"></span>
+    <section id="view-workbench" class="view">
+      <div id="wb-head" class="pad conn-head"></div>
+      <nav class="tabs" role="tablist" aria-label="Browse or query">
+        <button role="tab" data-pane="tables" aria-selected="true">Tables</button>
+        <button role="tab" data-pane="query" aria-selected="false">Query</button>
+      </nav>
+      <div id="pane-tables" class="pane active"></div>
+      <div id="pane-query" class="pane">
+        <div class="bar">
+          <select id="conn" aria-label="Database" hidden></select>
+          <button id="run" class="primary" title="Run the statement under the cursor, or the selection (Ctrl+Enter)">
+            ▶ Run <kbd>Ctrl+Enter</kbd>
+          </button>
+          <label class="write" title="Off: statements run read-only and writes are refused">
+            <input id="write" type="checkbox" /> Allow writes
+          </label>
+          <button id="csv" disabled>Export CSV</button>
+          <span id="status" data-tone="muted"></span>
+        </div>
+        <div id="editor"></div>
       </div>
-      <div id="editor"></div>
       <div id="split" role="separator" aria-orientation="horizontal" title="Drag to resize"></div>
-      <div id="results"><p class="hint">Write a query and press Ctrl+Enter.</p></div>
+      <div id="results"><p class="hint">Pick a table, or write a query and press Ctrl+Enter.</p></div>
     </section>
     <script type="module" src="./dist/editor.js"></script>
   </body>

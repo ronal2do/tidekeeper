@@ -1,16 +1,17 @@
-// The Tidekeeper panel around the SQL view: tabs, the Connections view (list and the
-// Beekeeper-style form) and the Tables view (filter, preview page by page). The SQL view lives
-// in main.ts; the two talk through `tk:*` window events.
+// The Tidekeeper panel: the Connections view (list and the Beekeeper-style form), and the
+// workbench a connection opens into, with Tables and Query tabs over one shared results grid.
+// The Query tab's editor lives in main.ts; the two talk through `tk:*` window events.
 import { emptyForm } from '../../src/form-defaults'
 import type { Connection, ConnectionForm, QueryResult, TableRef, Tone } from '../../src/types'
 import { appendRows, errorBox, h, message, resultTable } from './dom'
 import type { ConnectionEvent } from './main'
 
-type View = 'connections' | 'tables' | 'sql'
+type View = 'connections' | 'workbench'
+type Pane = 'tables' | 'query'
 type Listing = { saved: Connection[]; detected: Connection[]; workspace: { name: string; path: string } | null }
 
 const PAGE = 100
-const LAST_VIEW = 'panel.view'
+const LAST_PANE = 'panel.pane'
 
 const COLORS: { value: Tone | 'none'; label: string }[] = [
   { value: 'none', label: 'None' },
@@ -39,23 +40,38 @@ let filter = ''
 const all = () => (listing ? [...listing.detected, ...listing.saved] : [])
 const current = () => all().find((c) => c.id === currentId)
 
-// ---- Tabs -------------------------------------------------------------------------------------
+// ---- Views ------------------------------------------------------------------------------------
 
 function show(view: View): void {
-  for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs button'))) {
-    tab.setAttribute('aria-selected', String(tab.dataset.view === view))
-  }
   for (const section of Array.from(document.querySelectorAll<HTMLElement>('.view'))) {
     section.classList.toggle('active', section.id === `view-${view}`)
   }
-  void orca.storage.set(LAST_VIEW, view)
 }
 
+function showPane(pane: Pane): void {
+  for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs button'))) {
+    tab.setAttribute('aria-selected', String(tab.dataset.pane === pane))
+  }
+  for (const el of Array.from(document.querySelectorAll<HTMLElement>('.pane'))) {
+    el.classList.toggle('active', el.id === `pane-${pane}`)
+  }
+  void orca.storage.set(LAST_PANE, pane)
+}
+
+/** Opens a connection: the SQL view switches to it, and the workbench shows its tables. */
 function select(conn: Connection): void {
   window.dispatchEvent(new CustomEvent('tk:select', { detail: { id: conn.id } }))
   currentId = conn.id
+  testNote = null
+  filter = ''
   void loadTables()
-  show('tables')
+  renderHead()
+  show('workbench')
+}
+
+function back(): void {
+  renderConnections()
+  show('connections')
 }
 
 // ---- Connections ------------------------------------------------------------------------------
@@ -310,7 +326,7 @@ function openForm(editing: Editing): void {
         h(
           'div',
           { class: 'form-head' },
-          h('button', { class: 'icon', title: 'Back', onclick: () => renderConnections() }, '←'),
+          h('button', { class: 'icon', title: 'Back', onclick: back }, '←'),
           h('h3', {}, editing.id ? 'Edit connection' : 'New connection')
         ),
         field('Connection type', choice('kind', TYPES)),
@@ -333,7 +349,39 @@ function openForm(editing: Editing): void {
   draw()
 }
 
-// ---- Tables -----------------------------------------------------------------------------------
+// ---- Workbench --------------------------------------------------------------------------------
+
+let testNote: { ok: boolean; text: string } | null = null
+
+function renderHead(): void {
+  const conn = current()
+  const head = $('wb-head')
+  if (!conn) {
+    head.replaceChildren()
+    return
+  }
+  const parts: (HTMLElement | null)[] = [
+    h('button', { class: 'icon', title: 'Back to connections', onclick: back }, '←'),
+    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
+    h('span', { class: 'grow conn-text' }, h('strong', { class: 'conn-name' }, conn.name), h('span', { class: 'conn-detail' }, conn.detail)),
+    conn.readOnly ? badge('read-only') : null,
+    badge(conn.kind, conn.color ?? 'none'),
+    h('button', { class: 'icon', title: 'Test connection', onclick: () => void testCurrent() }, '✓'),
+    conn.source === 'saved' ? h('button', { class: 'icon', title: 'Edit connection', onclick: () => void editConnection(conn.id) }, '✎') : null
+  ]
+  head.replaceChildren(...parts.filter((p): p is HTMLElement => p !== null))
+  if (testNote) head.append(h('p', { class: 'note head-note', dataset: { tone: testNote.ok ? 'success' : 'danger' } }, testNote.text))
+}
+
+async function testCurrent(): Promise<void> {
+  const conn = current()
+  if (!conn) return
+  testNote = { ok: true, text: 'Connecting…' }
+  renderHead()
+  const answer = await orca.plugin.request('conn.test', { id: conn.id })
+  testNote = { ok: answer.ok, text: answer.ok ? `${answer.message} · ${answer.ms} ms` : answer.message }
+  renderHead()
+}
 
 async function loadTables(): Promise<void> {
   const conn = current()
@@ -354,25 +402,45 @@ async function loadTables(): Promise<void> {
 
 const qualified = (t: TableRef) => (t.schema === 'public' || t.schema === 'main' ? t.name : `${t.schema}.${t.name}`)
 const quote = (name: string) => `"${name.replace(/"/g, '""')}"`
+const sqlName = (t: TableRef) => (t.schema === 'public' || t.schema === 'main' ? quote(t.name) : `${quote(t.schema)}.${quote(t.name)}`)
 
 function renderTables(): void {
-  const conn = current()
-  const root = $('view-tables')
-  if (!conn) {
-    root.replaceChildren(h('div', { class: 'pad' }, h('p', { class: 'muted' }, 'Pick a database under Connections.')))
+  const pane = $('pane-tables')
+  if (!current()) {
+    pane.replaceChildren()
     return
   }
-  const header = h(
-    'div',
-    { class: 'pad conn-head' },
-    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
-    h('strong', { class: 'grow' }, conn.name),
-    conn.readOnly ? badge('read-only') : null,
-    badge(conn.kind, conn.color ?? 'none')
-  )
   if (!tables) {
-    root.replaceChildren(header, h('p', { class: 'pad muted' }, 'Reading tables…'))
+    pane.replaceChildren(h('p', { class: 'pad muted' }, 'Reading tables…'))
     return
+  }
+  const list = h('div', { class: 'list tables-list' })
+  const drawList = () => {
+    const f = filter.toLowerCase()
+    const visible = (tables ?? []).filter((t) => qualified(t).toLowerCase().includes(f))
+    list.replaceChildren(
+      ...(visible.length
+        ? visible.map((t) =>
+            h(
+              'div',
+              { class: 'table-row', dataset: { key: qualified(t) } },
+              h('button', { class: 'table-name', title: 'Preview rows', onclick: () => void preview(t) }, h('span', { class: 'kind' }, t.kind === 'view' ? '◫' : '▦'), qualified(t)),
+              h(
+                'button',
+                {
+                  class: 'icon small',
+                  title: 'Open SELECT … LIMIT 100 in Query',
+                  onclick: () => {
+                    showPane('query')
+                    window.dispatchEvent(new CustomEvent('tk:run', { detail: { sql: `SELECT * FROM ${sqlName(t)} LIMIT 100;` } }))
+                  }
+                },
+                'Query'
+              )
+            )
+          )
+        : [h('p', { class: 'muted pad' }, tables?.length ? 'No table matches.' : 'No tables.')])
+    )
   }
   const search = h('input', {
     type: 'search',
@@ -383,44 +451,19 @@ function renderTables(): void {
       drawList()
     }
   })
-  const list = h('div', { class: 'list tables-list' })
-  const preview = h('div', { class: 'preview' })
-  const drawList = () => {
-    const f = filter.toLowerCase()
-    const visible = (tables ?? []).filter((t) => qualified(t).toLowerCase().includes(f))
-    list.replaceChildren(
-      ...(visible.length
-        ? visible.map((t) =>
-            h(
-              'div',
-              { class: 'table-row' },
-              h('button', { class: 'table-name', title: 'Preview rows', onclick: () => void openPreview(t, preview, list) }, h('span', { class: 'kind' }, t.kind === 'view' ? '◫' : '▦'), qualified(t)),
-              h(
-                'button',
-                {
-                  class: 'icon',
-                  title: 'Query in SQL',
-                  onclick: () => {
-                    show('sql')
-                    window.dispatchEvent(new CustomEvent('tk:run', { detail: { sql: `SELECT * FROM ${t.schema === 'public' || t.schema === 'main' ? quote(t.name) : `${quote(t.schema)}.${quote(t.name)}`} LIMIT 100;` } }))
-                  }
-                },
-                'Query'
-              )
-            )
-          )
-        : [h('p', { class: 'muted pad' }, tables?.length ? 'No table matches.' : 'No tables.')])
-    )
-  }
   drawList()
-  root.replaceChildren(header, ...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x' }, search), list, preview)
+  pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter' }, search), list)
 }
 
-async function openPreview(t: TableRef, preview: HTMLElement, list: HTMLElement): Promise<void> {
+/** A table's rows into the shared results area, a page at a time. */
+async function preview(t: TableRef): Promise<void> {
   const conn = current()
   if (!conn) return
-  for (const row of Array.from(list.querySelectorAll('.table-row'))) row.classList.toggle('current', row.textContent?.endsWith(qualified(t)) ?? false)
-  preview.replaceChildren(h('p', { class: 'muted pad' }, `Reading ${qualified(t)}…`))
+  for (const row of Array.from(document.querySelectorAll<HTMLElement>('.table-row'))) {
+    row.classList.toggle('current', row.dataset.key === qualified(t))
+  }
+  const results = $('results')
+  results.replaceChildren(h('p', { class: 'hint' }, `Reading ${qualified(t)}…`))
   let table: HTMLTableElement | null = null
   let loaded = 0
   const status = h('span', { class: 'muted small' })
@@ -432,13 +475,13 @@ async function openPreview(t: TableRef, preview: HTMLElement, list: HTMLElement)
       const result: QueryResult = await orca.plugin.request('table.preview', { id: conn!.id, schema: t.schema, table: t.name, limit: PAGE, offset: loaded })
       if (!table) {
         table = resultTable(result)
-        preview.replaceChildren(h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), status), h('div', { class: 'grid' }, table), more)
+        results.replaceChildren(h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), status), table, more)
       } else appendRows(table, result.rows, loaded)
       loaded += result.rows.length
       status.textContent = `${loaded}${result.truncated ? '+' : ''} rows · ${result.ms} ms`
       more.hidden = !result.truncated
     } catch (error) {
-      preview.replaceChildren(errorBox(message(error)))
+      results.replaceChildren(errorBox(message(error)))
     } finally {
       more.disabled = false
     }
@@ -451,27 +494,25 @@ async function openPreview(t: TableRef, preview: HTMLElement, list: HTMLElement)
 
 export function startApp(): void {
   for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs button'))) {
-    tab.addEventListener('click', () => show(tab.dataset.view as View))
+    tab.addEventListener('click', () => showPane(tab.dataset.pane as Pane))
   }
-  // The SQL view's picker is the one source of the current database.
+  // The SQL view's picker holds the open database; follow it when it changes.
   window.addEventListener('tk:connection', (e) => {
     const { id } = (e as ConnectionEvent).detail
     if (id === currentId) return
     currentId = id
     void loadTables()
-    renderConnections()
+    renderHead()
   })
   const reload = () =>
     void loadListing().then(() => {
       if (currentId && !current()) {
         currentId = null
-        renderTables()
-      }
+        back()
+      } else renderHead()
     })
   orca.on('workspace.changed', reload)
   orca.plugin.on('conn.changed', reload)
-  currentId = (document.getElementById('conn') as HTMLSelectElement).value || null
+  void orca.storage.get(LAST_PANE).then((p) => showPane(p === 'query' ? 'query' : 'tables'))
   void loadListing()
-  void loadTables()
-  void orca.storage.get(LAST_VIEW).then((v) => show(v === 'tables' || v === 'sql' ? v : 'connections'))
 }

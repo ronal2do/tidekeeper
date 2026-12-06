@@ -551,3 +551,52 @@ button.table-name {
   border-left: none;
   border-right: none;
 }
+
+/* ---- Workbench: Tables or Query on top, shared results below ---- */
+#view-workbench {
+  overflow: hidden;
+}
+.conn-head {
+  flex-wrap: wrap;
+  flex: none;
+}
+.head-note {
+  flex-basis: 100%;
+}
+.pane {
+  display: none;
+  flex-direction: column;
+  flex: none;
+  height: var(--editor-height);
+  min-height: 80px;
+}
+.pane.active {
+  display: flex;
+}
+body.panel #editor {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+.filter {
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.tables-list {
+  flex: 1;
+  max-height: none;
+  min-height: 0;
+}
+body.panel #results {
+  flex: 1;
+  min-height: 0;
+}
+button.icon.small {
+  font-size: 11px;
+  opacity: 0;
+}
+.table-row:hover button.icon.small,
+.table-row.current button.icon.small,
+button.icon.small:focus-visible {
+  opacity: 1;
+}
