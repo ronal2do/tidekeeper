@@ -1,11 +1,12 @@
 // The plugin's worker: owns every database connection, since panels have no network. Saved
-// connections keep their metadata in orca.storage and their URL (password included) in
+// connections keep their metadata in orca.storage and where they point (password included) in
 // orca.secrets; workspace connections are found again from the files on each request.
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { discover, kindOf, redact, resolveWorkspaceUrl, withReason } from './discover'
+import { discover, resolveWorkspaceUrl, withReason, kindOf } from './discover'
 import { listColumns, listTables, previewTable, runQuery, testConnection } from './drivers'
-import type { Connection } from './types'
+import { describe, formFromTarget, formFromUrl, parseSecret, targetFromForm } from './forms'
+import type { Connection, ConnectionForm, Target } from './types'
 
 const SAVED = 'connections'
 // Secret keys allow letters, digits, '-' and '_' only.
@@ -31,10 +32,39 @@ async function focusedWorkspace(orca: OrcaWorkerApi): Promise<{ name: string; pa
   return { name, path: match.path }
 }
 
-async function urlFor(orca: OrcaWorkerApi, id: string): Promise<string> {
-  const url = id.startsWith('saved:') ? await orca.secrets.get(secretKey(id)) : resolveWorkspaceUrl(id)
-  if (!url) throw new Error('That connection is gone: its file or saved URL no longer exists.')
-  return url
+async function savedTarget(orca: OrcaWorkerApi, id: string): Promise<Target | undefined> {
+  const secret = await orca.secrets.get(secretKey(id))
+  return secret ? parseSecret(secret) : undefined
+}
+
+/** Where a connection points, and its saved metadata when it has some. */
+async function resolve(orca: OrcaWorkerApi, id: string): Promise<{ target: Target; conn?: Connection }> {
+  if (id.startsWith('saved:')) {
+    const target = await savedTarget(orca, id)
+    if (!target) throw new Error('That saved connection is gone.')
+    return { target, conn: (await savedConnections(orca)).find((c) => c.id === id) }
+  }
+  const url = resolveWorkspaceUrl(id)
+  if (!url) throw new Error('That connection is gone: its file no longer names it.')
+  return { target: { kind: kindOf(url), url } }
+}
+
+async function targetFor(orca: OrcaWorkerApi, id: string): Promise<Target> {
+  return (await resolve(orca, id)).target
+}
+
+async function timedTest(target: Target): Promise<{ ok: boolean; message: string; ms: number }> {
+  const started = Date.now()
+  try {
+    return { ok: true, message: await testConnection(target), ms: Date.now() - started }
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : String(error), ms: Date.now() - started }
+  }
+}
+
+async function storeConnections(orca: OrcaWorkerApi, saved: Connection[]): Promise<void> {
+  await orca.storage.set(SAVED, saved as never)
+  orca.panels.post('conn.changed', { count: saved.length })
 }
 
 export default function activate(orca: OrcaWorkerApi): void {
@@ -47,51 +77,65 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
   })
 
-  orca.panels.handle('conn.save', async ({ name, url }) => {
-    const trimmed = url.trim()
-    const kind = kindOf(trimmed)
+  orca.panels.handle('conn.save', async ({ id, form }) => {
+    const previous = id ? await savedTarget(orca, id) : undefined
+    const target = targetFromForm(form, previous)
     const conn: Connection = {
-      id: `saved:${randomUUID()}`,
-      name: name.trim() || redact(trimmed),
-      kind,
-      detail: redact(trimmed),
+      id: id ?? `saved:${randomUUID()}`,
+      name: form.name.trim() || describe(target),
+      kind: target.kind,
+      detail: describe(target),
       source: 'saved',
-      ...withReason(kind)
+      ...withReason(target.kind),
+      ...(form.readOnly ? { readOnly: true } : {}),
+      ...(form.color !== 'none' ? { color: form.color } : {})
     }
-    await orca.secrets.set(secretKey(conn.id), trimmed)
-    const saved = [...(await savedConnections(orca)), conn]
-    await orca.storage.set(SAVED, saved as never)
-    orca.panels.post('conn.changed', { count: saved.length })
+    await orca.secrets.set(secretKey(conn.id), JSON.stringify(target))
+    const others = (await savedConnections(orca)).filter((c) => c.id !== conn.id)
+    const before = (await savedConnections(orca)).findIndex((c) => c.id === conn.id)
+    const saved = before < 0 ? [...others, conn] : [...others.slice(0, before), conn, ...others.slice(before)]
+    await storeConnections(orca, saved)
     return conn
   })
 
-  orca.panels.handle('conn.remove', async ({ id }) => {
-    const saved = (await savedConnections(orca)).filter((c) => c.id !== id)
-    await orca.storage.set(SAVED, saved as never)
-    await orca.secrets.delete(secretKey(id))
-    orca.panels.post('conn.changed', { count: saved.length })
-    return { ok: true as const }
+  orca.panels.handle('conn.get', async ({ id }) => {
+    const { target, conn } = await resolve(orca, id)
+    if (!conn) throw new Error('Only saved connections can be edited.')
+    const form: ConnectionForm = formFromTarget(conn, target)
+    return { form, hasPassword: Boolean(target.password || (target.url && /:[^/@]+@/.test(target.url))) }
   })
 
-  orca.panels.handle('conn.test', async ({ id }) => {
-    const started = Date.now()
+  orca.panels.handle('conn.testForm', async ({ form, id }) => {
     try {
-      const message = await testConnection(await urlFor(orca, id))
-      return { ok: true, message, ms: Date.now() - started }
+      return await timedTest(targetFromForm(form, id ? await savedTarget(orca, id) : undefined))
     } catch (error) {
-      return { ok: false, message: error instanceof Error ? error.message : String(error), ms: Date.now() - started }
+      return { ok: false, message: error instanceof Error ? error.message : String(error), ms: 0 }
     }
   })
 
-  orca.panels.handle('schema.tables', async ({ id }) => ({ tables: await listTables(await urlFor(orca, id)) }))
+  orca.panels.handle('conn.parseUrl', async ({ url }) => ({ form: formFromUrl(url) }))
 
-  orca.panels.handle('schema.columns', async ({ id }) => ({ columns: await listColumns(await urlFor(orca, id)) }))
+  orca.panels.handle('conn.remove', async ({ id }) => {
+    await orca.secrets.delete(secretKey(id))
+    await storeConnections(orca, (await savedConnections(orca)).filter((c) => c.id !== id))
+    return { ok: true as const }
+  })
 
-  orca.panels.handle('query.run', async ({ id, sql, limit, allowWrite }) =>
-    runQuery(await urlFor(orca, id), sql, { limit, allowWrite })
-  )
+  orca.panels.handle('conn.test', async ({ id }) => timedTest(await targetFor(orca, id)))
+
+  orca.panels.handle('schema.tables', async ({ id }) => ({ tables: await listTables(await targetFor(orca, id)) }))
+
+  orca.panels.handle('schema.columns', async ({ id }) => ({ columns: await listColumns(await targetFor(orca, id)) }))
+
+  orca.panels.handle('query.run', async ({ id, sql, limit, allowWrite }) => {
+    const { target, conn } = await resolve(orca, id)
+    if (allowWrite && conn?.readOnly) {
+      throw new Error(`${conn.name} is in read-only mode; edit the connection to allow writes.`)
+    }
+    return runQuery(target, sql, { limit, allowWrite })
+  })
 
   orca.panels.handle('table.preview', async ({ id, schema, table, limit, offset }) =>
-    previewTable(await urlFor(orca, id), schema, table, limit, offset)
+    previewTable(await targetFor(orca, id), schema, table, limit, offset)
   )
 }

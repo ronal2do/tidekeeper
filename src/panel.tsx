@@ -5,6 +5,7 @@ import {
   Button,
   Callout,
   Card,
+  Checkbox,
   Collapsible,
   derived,
   Heading,
@@ -14,18 +15,23 @@ import {
   ListItem,
   on,
   plugin,
+  RadioGroup,
   read,
   Row,
+  Select,
   set,
   Spinner,
   Stack,
+  Switch,
   Table,
   Text,
+  update,
   type PanelContext,
   type TableColumn,
   type TableRow
 } from 'orca'
-import type { Connection, QueryResult, TableRef } from './types'
+import { emptyForm } from './form-defaults'
+import type { Connection, ConnectionForm, QueryResult, TableRef, Tone } from './types'
 
 type Listing = {
   saved: Connection[]
@@ -47,9 +53,20 @@ const shown = atom<Shown | null>(null)
 const running = atom(false)
 const runError = atom<string | null>(null)
 const testResult = atom<{ ok: boolean; message: string } | null>(null)
-const draftName = atom('')
-const draftUrl = atom('')
-const saveError = atom<string | null>(null)
+/** The connection form while it is open: a new connection, or the saved one `id` names. */
+const editing = atom<{ id?: string; form: ConnectionForm; hasPassword: boolean } | null>(null)
+const importUrl = atom('')
+const formNote = atom<{ ok: boolean; message: string } | null>(null)
+const formBusy = atom(false)
+
+const COLORS: { value: Tone | 'none'; label: string; dot: string }[] = [
+  { value: 'none', label: 'None', dot: '' },
+  { value: 'accent', label: 'Blue', dot: '🔵' },
+  { value: 'success', label: 'Green', dot: '🟢' },
+  { value: 'warning', label: 'Yellow', dot: '🟡' },
+  { value: 'danger', label: 'Red (production)', dot: '🔴' }
+]
+const dot = (c: Connection) => COLORS.find((x) => x.value === c.color)?.dot ?? ''
 
 const selected = derived(() => {
   const l = read(listing)
@@ -131,21 +148,66 @@ async function testConn(): Promise<void> {
   set(testResult, { ok: answer.ok, message: answer.ok ? `${answer.message} · ${answer.ms} ms` : answer.message })
 }
 
-async function save(): Promise<void> {
-  const url = read(draftUrl).trim()
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) {
-    set(saveError, 'Paste a URL such as postgres://user:pass@host:5432/db or file:C:/path/app.db')
-    return
-  }
+function patch(p: Partial<ConnectionForm>): void {
+  update(editing, (e) => (e ? { ...e, form: { ...e.form, ...p } } : e))
+  set(formNote, null)
+}
+
+function startNew(): void {
+  set(editing, { form: emptyForm(), hasPassword: false })
+  set(importUrl, '')
+  set(formNote, null)
+}
+
+async function startEdit(id: string): Promise<void> {
   try {
-    const conn = await plugin.request('conn.save', { name: read(draftName), url })
-    set(draftName, '')
-    set(draftUrl, '')
-    set(saveError, null)
+    const { form, hasPassword } = await plugin.request('conn.get', { id })
+    set(editing, { id, form, hasPassword })
+    set(importUrl, '')
+    set(formNote, null)
+  } catch (error) {
+    set(testResult, { ok: false, message: message(error) })
+  }
+}
+
+async function importFromUrl(): Promise<void> {
+  const url = read(importUrl).trim()
+  if (!url) return
+  try {
+    const { form } = await plugin.request('conn.parseUrl', { url })
+    patch(form)
+    set(importUrl, '')
+    set(formNote, { ok: true, message: 'Filled in from the URL.' })
+  } catch (error) {
+    set(formNote, { ok: false, message: message(error) })
+  }
+}
+
+async function testForm(): Promise<void> {
+  const e = read(editing)
+  if (!e || read(formBusy)) return
+  set(formBusy, true)
+  try {
+    const answer = await plugin.request('conn.testForm', e.id ? { form: e.form, id: e.id } : { form: e.form })
+    set(formNote, { ok: answer.ok, message: answer.ok ? `Connected: ${answer.message} · ${answer.ms} ms` : answer.message })
+  } finally {
+    set(formBusy, false)
+  }
+}
+
+async function saveForm(): Promise<void> {
+  const e = read(editing)
+  if (!e || read(formBusy)) return
+  set(formBusy, true)
+  try {
+    const conn = await plugin.request('conn.save', e.id ? { id: e.id, form: e.form } : { form: e.form })
+    set(editing, null)
     await refresh()
     open(conn)
   } catch (error) {
-    set(saveError, message(error))
+    set(formNote, { ok: false, message: message(error) })
+  } finally {
+    set(formBusy, false)
   }
 }
 
@@ -170,8 +232,8 @@ function ConnectionItem({ conn }: { conn: Connection }) {
   return (
     <ListItem
       icon="database"
-      title={conn.name}
-      description={conn.unsupported ? `${conn.detail} · ${conn.unsupported}` : conn.detail}
+      title={dot(conn) ? `${dot(conn)} ${conn.name}` : conn.name}
+      description={[conn.readOnly ? 'read-only' : '', conn.detail, conn.unsupported ?? ''].filter(Boolean).join(' · ')}
       disabled={Boolean(conn.unsupported)}
       onPress={() => open(conn)}
     />
@@ -216,33 +278,9 @@ function Connections() {
           </Text>
         )}
       </Card>
-      <Collapsible title="Add a connection" defaultOpen={l.saved.length === 0 && l.detected.length === 0}>
-        <Stack gap="sm">
-          <Input label="Name" placeholder="Staging" value={read(draftName)} onChange={(v) => set(draftName, v)} />
-          <Input
-            label="URL"
-            type="password"
-            placeholder="postgres://user:pass@host:5432/db"
-            value={read(draftUrl)}
-            invalid={Boolean(read(saveError))}
-            onChange={(v) => set(draftUrl, v)}
-            onSubmit={save}
-          />
-          {read(saveError) ? (
-            <Text tone="danger" size="xs">
-              {read(saveError)}
-            </Text>
-          ) : null}
-          <Row justify="between">
-            <Text muted size="xs">
-              Kept in Orca's encrypted secrets.
-            </Text>
-            <Button icon="add" onPress={save}>
-              Save
-            </Button>
-          </Row>
-        </Stack>
-      </Collapsible>
+      <Button icon="add" onPress={startNew}>
+        New connection
+      </Button>
     </Stack>
   )
 }
@@ -348,10 +386,14 @@ function Workbench({ conn }: { conn: Connection }) {
           <Text weight="semibold" truncate>
             {conn.name}
           </Text>
-          <Badge tone="accent">{conn.kind}</Badge>
+          <Badge tone={conn.color ?? 'accent'}>{conn.kind}</Badge>
+          {conn.readOnly ? <Badge tone="neutral">read-only</Badge> : null}
         </Row>
         <Row gap="xs">
           <IconButton icon="check" label="Test connection" onPress={testConn} />
+          {conn.source === 'saved' ? (
+            <IconButton icon="edit" label="Edit connection" onPress={() => startEdit(conn.id)} />
+          ) : null}
           {conn.source === 'saved' ? (
             <IconButton icon="delete" label="Remove saved connection" tone="danger" onPress={remove} />
           ) : null}
@@ -374,6 +416,137 @@ function Workbench({ conn }: { conn: Connection }) {
   )
 }
 
+const TYPES = [
+  { value: 'postgres', label: 'Postgres' },
+  { value: 'sqlite', label: 'SQLite' },
+  { value: 'mysql', label: 'MySQL (coming)', disabled: true },
+  { value: 'mariadb', label: 'MariaDB (coming)', disabled: true },
+  { value: 'cockroach', label: 'CockroachDB (coming)', disabled: true },
+  { value: 'sqlserver', label: 'SQL Server (coming)', disabled: true }
+]
+
+/** Beekeeper's New Connection form, in the sidebar. */
+function ConnectionEditor() {
+  const e = read(editing)!
+  const f = e.form
+  const note = read(formNote)
+  const busy = read(formBusy)
+  const keep = e.hasPassword ? 'Saved; leave blank to keep it' : ''
+  return (
+    <Stack gap="md">
+      <Row gap="xs">
+        <IconButton icon="collapse" label="Back" onPress={() => set(editing, null)} />
+        <Heading level={3}>{e.id ? 'Edit connection' : 'New connection'}</Heading>
+      </Row>
+      <Select
+        label="Connection type"
+        value={f.kind}
+        options={TYPES}
+        onChange={(v) => patch({ kind: v as ConnectionForm['kind'] })}
+      />
+      {f.kind === 'postgres' ? (
+        <Stack gap="md">
+          <Row gap="xs" align="end">
+            <Input
+              label="Import from URL"
+              type="password"
+              placeholder="postgresql://user:pass@host/db?sslmode=require"
+              value={read(importUrl)}
+              onChange={(v) => set(importUrl, v)}
+              onSubmit={importFromUrl}
+            />
+            <Button variant="outline" onPress={importFromUrl}>
+              Import
+            </Button>
+          </Row>
+          <RadioGroup
+            label="Connection mode"
+            orientation="horizontal"
+            value={f.mode}
+            options={[
+              { value: 'host', label: 'Host and port' },
+              { value: 'url', label: 'URL' }
+            ]}
+            onChange={(v) => patch({ mode: v as ConnectionForm['mode'] })}
+          />
+          {f.mode === 'host' ? (
+            <Stack gap="sm">
+              <Input label="Host" value={f.host} onChange={(v) => patch({ host: v })} />
+              <Input label="Port" value={f.port} onChange={(v) => patch({ port: v })} />
+              <Input label="User" value={f.user} onChange={(v) => patch({ user: v })} />
+              <Input label="Password" type="password" placeholder={keep} value={f.password} onChange={(v) => patch({ password: v })} />
+              <Input label="Default database" placeholder="postgres" value={f.database} onChange={(v) => patch({ database: v })} />
+              <Collapsible
+                title="SSL"
+                description={f.ssl ? (f.rejectUnauthorized ? 'On, verifying the certificate' : 'On, trusting any certificate') : 'Off'}
+              >
+                <Stack gap="sm">
+                  <Switch label="Enable SSL" checked={f.ssl} onChange={(v) => patch({ ssl: v })} />
+                  <Checkbox
+                    label="Reject unauthorized"
+                    description="Refuse a certificate no trusted CA signed. Turn off only for self-signed servers you trust."
+                    checked={f.rejectUnauthorized}
+                    disabled={!f.ssl}
+                    onChange={(v) => patch({ rejectUnauthorized: v })}
+                  />
+                  <Input
+                    label="CA certificate (optional)"
+                    placeholder="C:\certs\ca.pem"
+                    value={f.ca}
+                    disabled={!f.ssl}
+                    onChange={(v) => patch({ ca: v })}
+                  />
+                </Stack>
+              </Collapsible>
+            </Stack>
+          ) : (
+            <Input
+              label="URL"
+              type="password"
+              placeholder={keep || 'postgres://user:pass@host:5432/db'}
+              value={f.url}
+              onChange={(v) => patch({ url: v })}
+            />
+          )}
+        </Stack>
+      ) : (
+        <Input label="Database file" placeholder="C:\path\app.db" value={f.file} onChange={(v) => patch({ file: v })} />
+      )}
+      <Checkbox
+        label="Read-only mode"
+        description="Tidekeeper refuses writes on this connection, whatever Allow writes says."
+        checked={f.readOnly}
+        onChange={(v) => patch({ readOnly: v })}
+      />
+      <Select
+        label="Color"
+        value={f.color}
+        options={COLORS.map(({ value, label }) => ({ value, label }))}
+        onChange={(v) => patch({ color: v as ConnectionForm['color'] })}
+      />
+      <Input label="Connection name" placeholder="Staging" value={f.name} onChange={(v) => patch({ name: v })} />
+      {note ? (
+        <Text tone={note.ok ? 'success' : 'danger'} size="sm">
+          {note.message}
+        </Text>
+      ) : null}
+      <Row justify="between">
+        <Text muted size="xs">
+          Kept in Orca's encrypted secrets.
+        </Text>
+        <Row gap="xs">
+          <Button variant="outline" disabled={busy} onPress={testForm}>
+            Test
+          </Button>
+          <Button icon="check" disabled={busy} onPress={saveForm}>
+            Save
+          </Button>
+        </Row>
+      </Row>
+    </Stack>
+  )
+}
+
 export default function Panel() {
   const conn = read(selected)
   return (
@@ -382,7 +555,15 @@ export default function Panel() {
         <Heading>Tidekeeper</Heading>
         <IconButton icon="refresh" label="Look again" variant="ghost" onPress={refresh} />
       </Row>
-      {conn ? <Workbench conn={conn} /> : read(selectedId) && !read(listing) ? <Spinner label="Opening" /> : <Connections />}
+      {read(editing) ? (
+        <ConnectionEditor />
+      ) : conn ? (
+        <Workbench conn={conn} />
+      ) : read(selectedId) && !read(listing) ? (
+        <Spinner label="Opening" />
+      ) : (
+        <Connections />
+      )}
     </Stack>
   )
 }

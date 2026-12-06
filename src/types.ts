@@ -11,6 +11,54 @@ export interface Connection {
   source: 'saved' | 'workspace'
   /** Why the panel can't open it yet, such as a driver Tidekeeper doesn't ship. */
   unsupported?: string
+  /** The worker refuses writes on it whatever "Allow writes" says. */
+  readOnly?: boolean
+  /** A colour label, such as red for production. */
+  color?: Tone
+}
+
+export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+
+export interface SslOptions {
+  /** Refuse a server certificate no trusted CA signed. */
+  rejectUnauthorized: boolean
+  /** Path to a CA certificate (PEM) to trust as well. */
+  ca?: string
+}
+
+/** What the worker connects to; kept whole (password included) in the plugin's encrypted secrets. */
+export interface Target {
+  kind: Connection['kind']
+  url?: string
+  host?: string
+  port?: number
+  user?: string
+  password?: string
+  database?: string
+  /** Host and port only; a URL says its SSL with `sslmode`. */
+  ssl?: SslOptions
+  /** SQLite: the database file. */
+  file?: string
+}
+
+/** The connection form, as the panel edits it. */
+export interface ConnectionForm {
+  name: string
+  kind: 'postgres' | 'sqlite'
+  mode: 'host' | 'url'
+  host: string
+  port: string
+  user: string
+  /** Empty while editing means "keep the saved password". */
+  password: string
+  database: string
+  url: string
+  file: string
+  ssl: boolean
+  rejectUnauthorized: boolean
+  ca: string
+  readOnly: boolean
+  color: Tone | 'none'
 }
 
 export interface TableRef {

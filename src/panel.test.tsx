@@ -48,3 +48,42 @@ test('lists workspace databases, opens one and previews a table', async () => {
   assert.deepEqual(view.refusals, [])
   await view.unmount()
 })
+
+test('fills the connection form from a URL, tests it and saves it', async () => {
+  const saved: unknown[] = []
+  const conns: Connection[] = []
+  const host = mockHost({
+    capabilities: ['storage:own', 'secrets:own', 'workspace:read'],
+    requests: {
+      'conn.list': () => ({ saved: conns, detected: [], workspace: null }),
+      'conn.parseUrl': () => ({ form: { host: 'db.neon.tech', user: 'me', password: 'pw', database: 'app', ssl: true } }),
+      'conn.testForm': ({ form }) => ({ ok: form.host === 'db.neon.tech', message: 'PostgreSQL 18.7', ms: 12 }),
+      'conn.save': ({ form }) => {
+        saved.push(form)
+        const conn: Connection = { id: 'saved:1', name: form.name, kind: 'postgres', detail: 'me@db.neon.tech:5432/app · SSL', source: 'saved', color: form.color === 'none' ? undefined : form.color }
+        conns.push(conn)
+        return conn
+      },
+      'schema.tables': () => ({ tables: [] })
+    }
+  })
+  const view = await mount(panel, { host })
+  await view.press({ text: 'New connection' })
+  await view.type({ label: 'Import from URL' }, 'postgresql://me:pw@db.neon.tech/app?sslmode=require')
+  await view.press({ text: 'Import' })
+  assert.equal(view.valueOf({ label: 'Host' }), 'db.neon.tech')
+  await view.toggle({ label: 'SSL' })
+  assert.equal(view.valueOf({ label: 'Enable SSL' }), true)
+
+  await view.press({ text: 'Test' })
+  assert.ok(view.find({ text: /Connected: PostgreSQL 18.7/ }))
+
+  await view.select({ label: 'Color' }, 'danger')
+  await view.type({ label: 'Connection name' }, 'Forma prod')
+  await view.press({ text: 'Save' })
+  assert.equal((saved[0] as { color: string }).color, 'danger')
+  assert.ok(view.find({ label: 'Back to connections' }))
+  assert.deepEqual(view.errors, [])
+  assert.deepEqual(view.refusals, [])
+  await view.unmount()
+})

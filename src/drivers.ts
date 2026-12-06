@@ -1,8 +1,9 @@
 // Runs statements against Postgres (the bundled `pg`) and SQLite (Node's built-in `node:sqlite`).
 // Every call opens its own connection and closes it: the worker can stop between requests.
+import { readFileSync } from 'node:fs'
 import { pg } from '../vendor/drivers.mjs'
-import { kindOf, sqlitePath } from './discover'
-import type { Cell, QueryResult, TableRef } from './types'
+import { sqlitePath } from './discover'
+import type { Cell, QueryResult, TableRef, Target } from './types'
 
 export const DEFAULT_LIMIT = 200
 const MAX_LIMIT = 1000
@@ -61,8 +62,23 @@ export function strictSsl(url: string): string {
   return url.replace(/([?&]sslmode=)(prefer|require|verify-ca)(?=&|$)/i, '$1verify-full')
 }
 
-async function withPg<T>(url: string, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: strictSsl(url), connectionTimeoutMillis: 8000, types: pgTypes })
+/** Client options for a URL, or for host and port with the connection's own SSL choices. */
+export function pgOptions(t: Target): Record<string, unknown> {
+  if (t.url) return { connectionString: strictSsl(t.url) }
+  return {
+    host: t.host,
+    port: t.port,
+    user: t.user,
+    password: t.password,
+    database: t.database,
+    ssl: t.ssl
+      ? { rejectUnauthorized: t.ssl.rejectUnauthorized, ...(t.ssl.ca ? { ca: readFileSync(t.ssl.ca, 'utf8') } : {}) }
+      : false
+  }
+}
+
+async function withPg<T>(t: Target, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
+  const client = new pg.Client({ ...pgOptions(t), connectionTimeoutMillis: 8000, types: pgTypes })
   await client.connect()
   try {
     return await fn(client)
@@ -71,14 +87,14 @@ async function withPg<T>(url: string, fn: (client: InstanceType<typeof pg.Client
   }
 }
 
-async function pgRun(url: string, sql: string, opts: RunOptions): Promise<QueryResult> {
+async function pgRun(t: Target, sql: string, opts: RunOptions): Promise<QueryResult> {
   const limit = clampLimit(opts.limit)
   const text = stripSemicolons(sql)
   // A cursor fetches only `limit` rows of a big read. DECLARE refuses data-modifying CTEs, so a
   // WITH runs plainly once writes are allowed.
   const cursorable = /^\s*(select|values|table)\b/i.test(text) || (!opts.allowWrite && /^\s*with\b/i.test(text))
   const started = Date.now()
-  return withPg(url, async (client) => {
+  return withPg(t, async (client) => {
     await client.query(opts.allowWrite ? 'BEGIN' : 'BEGIN READ ONLY')
     try {
       await client.query(`SET LOCAL statement_timeout = ${STATEMENT_TIMEOUT_MS}`)
@@ -125,8 +141,8 @@ function readOnlyHint(error: unknown): unknown {
   return error
 }
 
-async function pgTables(url: string): Promise<TableRef[]> {
-  return withPg(url, async (client) => {
+async function pgTables(t: Target): Promise<TableRef[]> {
+  return withPg(t, async (client) => {
     const res = await client.query<{ schema: string; name: string; type: string }>(
       `SELECT table_schema AS schema, table_name AS name, table_type AS type
          FROM information_schema.tables
@@ -145,8 +161,8 @@ function addColumn(map: ColumnMap, schema: string, defaultSchema: string, table:
   ;(map[key] ??= []).push(column)
 }
 
-async function pgColumns(url: string): Promise<ColumnMap> {
-  return withPg(url, async (client) => {
+async function pgColumns(t: Target): Promise<ColumnMap> {
+  return withPg(t, async (client) => {
     const res = await client.query<{ s: string; t: string; c: string }>(
       `SELECT table_schema AS s, table_name AS t, column_name AS c
          FROM information_schema.columns
@@ -170,20 +186,20 @@ type SqliteStatement = {
 }
 type SqliteDb = { prepare(sql: string): SqliteStatement; close(): void }
 
-async function openSqlite(url: string, readOnly: boolean): Promise<SqliteDb> {
+async function openSqlite(t: Target, readOnly: boolean): Promise<SqliteDb> {
   let mod: { DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDb }
   try {
     mod = (await import('node:sqlite')) as never
   } catch {
     throw new Error('This Orca runs a Node without node:sqlite, so SQLite files cannot be opened yet.')
   }
-  return new mod.DatabaseSync(sqlitePath(url, process.cwd()), { readOnly })
+  return new mod.DatabaseSync(t.file ?? sqlitePath(t.url ?? '', process.cwd()), { readOnly })
 }
 
-async function sqliteRun(url: string, sql: string, opts: RunOptions, params: unknown[] = []): Promise<QueryResult> {
+async function sqliteRun(t: Target, sql: string, opts: RunOptions, params: unknown[] = []): Promise<QueryResult> {
   const limit = clampLimit(opts.limit)
   const started = Date.now()
-  const db = await openSqlite(url, !opts.allowWrite)
+  const db = await openSqlite(t, !opts.allowWrite)
   try {
     const stmt = db.prepare(stripSemicolons(sql))
     const declared = stmt.columns?.()
@@ -221,18 +237,18 @@ async function sqliteRun(url: string, sql: string, opts: RunOptions, params: unk
   }
 }
 
-async function sqliteTables(url: string): Promise<TableRef[]> {
+async function sqliteTables(t: Target): Promise<TableRef[]> {
   const res = await sqliteRun(
-    url,
+    t,
     `SELECT name, type FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' ORDER BY name`,
     { limit: MAX_LIMIT }
   )
   return res.rows.map(([name, type]) => ({ schema: 'main', name: String(name), kind: type === 'view' ? 'view' : 'table' }))
 }
 
-async function sqliteColumns(url: string): Promise<ColumnMap> {
+async function sqliteColumns(t: Target): Promise<ColumnMap> {
   const res = await sqliteRun(
-    url,
+    t,
     `SELECT m.name, p.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
       WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, p.cid`,
     { limit: MAX_LIMIT }
@@ -244,48 +260,48 @@ async function sqliteColumns(url: string): Promise<ColumnMap> {
 
 // ---- Dispatch --------------------------------------------------------------------------------
 
-function unsupported(url: string): never {
-  throw new Error(`Tidekeeper cannot open ${kindOf(url)} databases yet.`)
+function unsupported(t: Target): never {
+  throw new Error(`Tidekeeper cannot open ${t.kind} databases yet.`)
 }
 
-export function runQuery(url: string, sql: string, opts: RunOptions): Promise<QueryResult> {
-  const kind = kindOf(url)
-  if (kind === 'postgres') return pgRun(url, sql, opts)
-  if (kind === 'sqlite') return sqliteRun(url, sql, opts)
-  return unsupported(url)
+export function runQuery(t: Target, sql: string, opts: RunOptions): Promise<QueryResult> {
+  const kind = t.kind
+  if (kind === 'postgres') return pgRun(t, sql, opts)
+  if (kind === 'sqlite') return sqliteRun(t, sql, opts)
+  return unsupported(t)
 }
 
-export function listTables(url: string): Promise<TableRef[]> {
-  const kind = kindOf(url)
-  if (kind === 'postgres') return pgTables(url)
-  if (kind === 'sqlite') return sqliteTables(url)
-  return unsupported(url)
+export function listTables(t: Target): Promise<TableRef[]> {
+  const kind = t.kind
+  if (kind === 'postgres') return pgTables(t)
+  if (kind === 'sqlite') return sqliteTables(t)
+  return unsupported(t)
 }
 
-export function listColumns(url: string): Promise<ColumnMap> {
-  const kind = kindOf(url)
-  if (kind === 'postgres') return pgColumns(url)
-  if (kind === 'sqlite') return sqliteColumns(url)
-  return unsupported(url)
+export function listColumns(t: Target): Promise<ColumnMap> {
+  const kind = t.kind
+  if (kind === 'postgres') return pgColumns(t)
+  if (kind === 'sqlite') return sqliteColumns(t)
+  return unsupported(t)
 }
 
-export function previewTable(url: string, schema: string, table: string, limit?: number, offset = 0): Promise<QueryResult> {
-  const kind = kindOf(url)
+export function previewTable(t: Target, schema: string, table: string, limit?: number, offset = 0): Promise<QueryResult> {
+  const kind = t.kind
   const n = clampLimit(limit)
   const skip = Math.max(0, Math.floor(offset))
   if (kind === 'postgres') {
-    return pgRun(url, `SELECT * FROM ${quoteIdent(schema)}.${quoteIdent(table)} OFFSET ${skip}`, { limit: n })
+    return pgRun(t, `SELECT * FROM ${quoteIdent(schema)}.${quoteIdent(table)} OFFSET ${skip}`, { limit: n })
   }
   if (kind === 'sqlite') {
-    return sqliteRun(url, `SELECT * FROM ${quoteIdent(table)} LIMIT ? OFFSET ?`, { limit: n }, [n + 1, skip])
+    return sqliteRun(t, `SELECT * FROM ${quoteIdent(table)} LIMIT ? OFFSET ?`, { limit: n }, [n + 1, skip])
   }
-  return unsupported(url)
+  return unsupported(t)
 }
 
-export async function testConnection(url: string): Promise<string> {
-  const kind = kindOf(url)
+export async function testConnection(t: Target): Promise<string> {
+  const kind = t.kind
   const sql = kind === 'postgres' ? 'SELECT version()' : 'SELECT sqlite_version()'
-  const res = await runQuery(url, sql, { limit: 1 })
+  const res = await runQuery(t, sql, { limit: 1 })
   const version = String(res.rows[0]?.[0] ?? '')
   return kind === 'sqlite' ? `SQLite ${version}` : version.split(' on ')[0]
 }

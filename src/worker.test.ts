@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { parseEnv, redact } from './discover'
+import { emptyForm, formFromUrl } from './forms'
 import * as main from './worker'
 
 let dir = ''
@@ -91,17 +92,72 @@ test('lists, previews and queries SQLite read-only', async () => {
   await worker.deactivate()
 })
 
-test('saves a connection with its URL in secrets only', async () => {
+test('imports a URL into the host-and-port fields', () => {
+  assert.deepEqual(formFromUrl('postgresql://me:p%40ss@db.neon.tech/app?sslmode=require&channel_binding=require'), {
+    kind: 'postgres',
+    mode: 'host',
+    host: 'db.neon.tech',
+    port: '5432',
+    user: 'me',
+    password: 'p@ss',
+    database: 'app',
+    ssl: true,
+    rejectUnauthorized: true
+  })
+  assert.equal(formFromUrl('postgres://localhost/app?sslmode=disable').ssl, false)
+})
+
+const secretOf = (host: ReturnType<typeof mockHost>, id: string) => String(host.data().secrets?.[`url-${id.replace(':', '-')}`] ?? '')
+
+test('saves a connection with its password in secrets only, and edits it without retyping', async () => {
   const host = hostFor(await workspaceWithDb())
   const worker = await mountWorker(main, { host })
-  const conn = await worker.request('conn.save', { name: 'Staging', url: 'postgres://me:hunter2@stg:5432/app' })
-  assert.equal(conn.detail, 'me@stg:5432/app')
-  const data = host.data()
-  assert.ok(!JSON.stringify(data.storage).includes('hunter2'))
-  assert.equal(data.secrets?.[`url-${conn.id.replace(":", "-")}`], 'postgres://me:hunter2@stg:5432/app')
+  const form = { ...emptyForm(), name: 'Staging', host: 'stg', user: 'me', password: 'hunter2', database: 'app', ssl: true, color: 'danger' as const }
+  const conn = await worker.request('conn.save', { form })
+  assert.equal(conn.detail, 'me@stg:5432/app · SSL')
+  assert.equal(conn.color, 'danger')
+  assert.ok(!JSON.stringify(host.data().storage).includes('hunter2'))
+  assert.equal(JSON.parse(secretOf(host, conn.id)).password, 'hunter2')
   assert.deepEqual(worker.posts, [{ event: 'conn.changed', payload: { count: 1 } }])
+
+  // The form comes back without the password; saving it blank keeps the saved one.
+  const { form: loaded, hasPassword } = await worker.request('conn.get', { id: conn.id })
+  assert.equal(loaded.password, '')
+  assert.equal(hasPassword, true)
+  const edited = await worker.request('conn.save', { id: conn.id, form: { ...loaded, database: 'app2', readOnly: true } })
+  assert.equal(edited.id, conn.id)
+  assert.equal(edited.readOnly, true)
+  assert.equal(JSON.parse(secretOf(host, conn.id)).password, 'hunter2')
+  assert.equal((await worker.request('conn.list')).saved.length, 1)
 
   await worker.request('conn.remove', { id: conn.id })
   assert.deepEqual((await worker.request('conn.list')).saved, [])
+  await worker.deactivate()
+})
+
+test('opens connections saved as bare URLs before the form', async () => {
+  const path = await workspaceWithDb()
+  const host = mockHost({
+    storage: { connections: [{ id: 'saved:old', name: 'Old', kind: 'sqlite', detail: 'dev.db', source: 'saved' }] },
+    secrets: { 'url-saved-old': `file:${join(path, 'dev.db')}` }
+  })
+  const worker = await mountWorker(main, { host })
+  assert.equal((await worker.request('conn.test', { id: 'saved:old' })).ok, true)
+  const { form } = await worker.request('conn.get', { id: 'saved:old' })
+  assert.equal(form.kind, 'sqlite')
+  await worker.deactivate()
+})
+
+test('refuses writes on a read-only connection even with Allow writes on', async () => {
+  const path = await workspaceWithDb()
+  const worker = await mountWorker(main, { host: hostFor(path) })
+  const conn = await worker.request('conn.save', {
+    form: { ...emptyForm(), kind: 'sqlite', file: join(path, 'dev.db'), readOnly: true }
+  })
+  await assert.rejects(
+    worker.request('query.run', { id: conn.id, sql: 'DELETE FROM pods', allowWrite: true }),
+    /read-only mode/
+  )
+  assert.equal((await worker.request('query.run', { id: conn.id, sql: 'SELECT count(*) FROM pods' })).rows[0][0], 3)
   await worker.deactivate()
 })

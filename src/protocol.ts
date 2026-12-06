@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Connection, QueryResult, TableRef } from './types'
+import type { Connection, ConnectionForm, QueryResult, TableRef } from './types'
 
 declare module 'orca' {
   interface PluginRequests {
@@ -11,8 +11,14 @@ declare module 'orca' {
         workspace: { name: string; path: string } | null
       }
     }
-    /** Saves a connection; the URL goes to the plugin's encrypted secrets. */
-    'conn.save': { input: { name: string; url: string }; output: Connection }
+    /** Saves a new connection, or updates `id`; where it points (password included) goes to encrypted secrets. */
+    'conn.save': { input: { id?: string; form: ConnectionForm }; output: Connection }
+    /** A saved connection's form for editing, password left out. */
+    'conn.get': { input: { id: string }; output: { form: ConnectionForm; hasPassword: boolean } }
+    /** Connects with the form as it stands; with `id`, a blank password means the saved one. */
+    'conn.testForm': { input: { form: ConnectionForm; id?: string }; output: { ok: boolean; message: string; ms: number } }
+    /** Splits a URL into form fields (Import from URL). */
+    'conn.parseUrl': { input: { url: string }; output: { form: Partial<ConnectionForm> } }
     'conn.remove': { input: { id: string }; output: { ok: true } }
     'conn.test': { input: { id: string }; output: { ok: boolean; message: string; ms: number } }
     'schema.tables': { input: { id: string }; output: { tables: TableRef[] } }
