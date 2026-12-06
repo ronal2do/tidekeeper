@@ -278,3 +278,53 @@ test('applies staged edits in one transaction, writes them as SQL, and reads for
   assert.equal((await worker.request('query.run', { id, sql: 'SELECT name FROM pods WHERE id = 1' })).rows[0][0], "O'Hara")
   await worker.deactivate()
 })
+
+test('changes a SQLite schema: create, add, rename, index, drop', async () => {
+  const worker = await mountWorker(main, { host: hostFor(await workspaceWithDb()) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  const created = await worker.request('schema.change', {
+    id,
+    schema: 'main',
+    table: 'boats',
+    changes: [
+      {
+        op: 'createTable',
+        columns: [
+          { name: 'id', type: 'INTEGER', nullable: false, default: null, pk: true, autoIncrement: true },
+          { name: 'name', type: 'TEXT', nullable: false, default: "'MV'" }
+        ]
+      }
+    ]
+  })
+  assert.equal(created.ran, 1)
+  const plan = await worker.request('schema.change', {
+    id,
+    schema: 'main',
+    table: 'boats',
+    dryRun: true,
+    changes: [
+      { op: 'addColumn', column: { name: 'crew', type: 'INTEGER', nullable: true, default: null } },
+      { op: 'renameColumn', from: 'name', to: 'title' },
+      { op: 'addIndex', name: 'by_title', columns: ['title'], unique: true }
+    ]
+  })
+  assert.deepEqual(plan, {
+    statements: [
+      'ALTER TABLE "boats" ADD COLUMN "crew" INTEGER',
+      'ALTER TABLE "boats" RENAME COLUMN "name" TO "title"',
+      'CREATE UNIQUE INDEX "by_title" ON "boats" ("title")'
+    ],
+    ran: 0
+  })
+  assert.equal((await worker.request('schema.change', { id, schema: 'main', table: 'boats', changes: [{ op: 'addColumn', column: { name: 'crew', type: 'INTEGER', nullable: true, default: null } }, { op: 'renameColumn', from: 'name', to: 'title' }] })).ran, 2)
+  // A failing batch leaves nothing behind: SQLite runs DDL in the transaction.
+  await assert.rejects(
+    worker.request('schema.change', { id, schema: 'main', table: 'boats', changes: [{ op: 'addColumn', column: { name: 'x', type: 'TEXT', nullable: true, default: null } }, { op: 'dropColumn', name: 'nope' }] }),
+    /nothing was changed/
+  )
+  const s = await worker.request('table.structure', { id, schema: 'main', table: 'boats' })
+  assert.deepEqual(s.columns.map((c) => c.name), ['id', 'title', 'crew'])
+  await worker.request('schema.change', { id, schema: 'main', table: 'boats', changes: [{ op: 'dropTable' }] })
+  assert.ok(!(await worker.request('schema.tables', { id })).tables.some((t) => t.name === 'boats'))
+  await worker.deactivate()
+})

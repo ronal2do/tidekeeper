@@ -6,6 +6,7 @@ import type { QueryResult, TableStructure, Target } from '../types'
 import {
   addColumn,
   checkTouched,
+  ddlFailure,
   editStatements,
   sqlLiteral,
   clampLimit,
@@ -293,6 +294,24 @@ export const mssql: Dialect = {
       }
     })
   },
+
+  ddl: (t, statements) =>
+    withPool(t, async (pool, sql) => {
+      const tx = new sql.Transaction(pool)
+      await tx.begin()
+      let ran = 0
+      try {
+        for (const s of statements) {
+          await tx.request().query(s)
+          ran++
+        }
+        await tx.commit()
+        return { ran }
+      } catch (error) {
+        await tx.rollback().catch(() => {})
+        throw ddlFailure(error, ran, statements.length, true)
+      }
+    }),
 
   version: (t) =>
     withPool(t, async (pool) => {

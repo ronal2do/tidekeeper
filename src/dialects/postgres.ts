@@ -4,6 +4,7 @@ import type { TableStructure, Target } from '../types'
 import {
   addColumn,
   checkTouched,
+  ddlFailure,
   editStatements,
   sqlLiteral,
   clampLimit,
@@ -200,6 +201,23 @@ export const postgres: Dialect = {
       }
     })
   },
+
+  ddl: (t, statements) =>
+    withPg(t, async (client) => {
+      await client.query('BEGIN')
+      let ran = 0
+      try {
+        for (const s of statements) {
+          await client.query(s)
+          ran++
+        }
+        await client.query('COMMIT')
+        return { ran }
+      } catch (error) {
+        await client.query('ROLLBACK').catch(() => {})
+        throw ddlFailure(error, ran, statements.length, true)
+      }
+    }),
 
   version: async (t) => {
     const res = await run(t, 'SELECT version()', { limit: 1 })

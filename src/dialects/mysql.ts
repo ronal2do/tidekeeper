@@ -5,6 +5,7 @@ import type { QueryResult, TableStructure, Target } from '../types'
 import {
   addColumn,
   checkTouched,
+  ddlFailure,
   editStatements,
   sqlLiteral,
   clampLimit,
@@ -240,6 +241,21 @@ export const mysql: Dialect = {
       }
     })
   },
+
+  // MySQL commits each DDL statement on its own, so a failure leaves the earlier ones applied.
+  ddl: (t, statements) =>
+    withConn(t, async (conn) => {
+      let ran = 0
+      try {
+        for (const s of statements) {
+          await exec(conn, s)
+          ran++
+        }
+        return { ran }
+      } catch (error) {
+        throw ddlFailure(error, ran, statements.length, false)
+      }
+    }),
 
   version: (t) =>
     withConn(t, async (conn) => {

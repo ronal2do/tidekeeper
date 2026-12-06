@@ -2,7 +2,8 @@
 // The dialect modules (and their bundled drivers) load on first use.
 import type { Dialect, PreviewOptions, RunOptions } from './dialects/common'
 import { withTunnel } from './tunnel'
-import type { DbKind, RowEdit, Target } from './types'
+import { ddlFor } from './ddl'
+import type { DbKind, RowEdit, SchemaChange, Target } from './types'
 
 export type { ColumnMap, PreviewOptions, RunOptions } from './dialects/common'
 
@@ -38,4 +39,13 @@ export const applyEdits = (t: Target, schema: string, table: string, edits: RowE
   // Writing SQL out needs no connection.
   if (dryRun) return dialects[t.kind as Exclude<DbKind, 'unknown'>]().then((d) => d.apply(t, schema, table, edits, true))
   return using(t, (d, x) => d.apply(x, schema, table, edits))
+}
+
+/** Schema changes as DDL; with `dryRun` only the statements, without connecting. */
+export const changeSchema = async (t: Target, schema: string, table: string, changes: SchemaChange[], dryRun = false) => {
+  if (t.kind === 'unknown') throw new Error('Tidekeeper does not recognise this kind of database.')
+  const statements = ddlFor(t.kind, schema, table, changes)
+  if (dryRun) return { statements, ran: 0 }
+  const { ran } = await using(t, (d, x) => d.ddl(x, statements))
+  return { statements, ran }
 }

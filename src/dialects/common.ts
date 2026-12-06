@@ -37,6 +37,15 @@ export interface Dialect {
   version(t: Target): Promise<string>
   /** Applies staged edits in one transaction, or with `dryRun` only writes them out as SQL. */
   apply(t: Target, schema: string, table: string, edits: RowEdit[], dryRun?: boolean): Promise<{ affected: number; sql: string }>
+  /** Runs DDL statements, in one transaction where the database allows it. */
+  ddl(t: Target, statements: string[]): Promise<{ ran: number }>
+}
+
+/** Names the statement that failed and how many ran before it, for DDL that cannot roll back. */
+export function ddlFailure(error: unknown, ran: number, total: number, atomic: boolean): Error {
+  const text = error instanceof Error ? error.message : String(error)
+  if (atomic || ran === 0) return new Error(`${text} (nothing was changed)`)
+  return new Error(`${text} (statement ${ran + 1} of ${total}; the ${ran} before it stayed applied, since this database commits DDL as it goes)`)
 }
 
 export function toCell(v: unknown, full = false): Cell {

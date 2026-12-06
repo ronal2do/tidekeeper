@@ -4,6 +4,7 @@ import type { QueryResult, Target } from '../types'
 import {
   addColumn,
   checkTouched,
+  ddlFailure,
   editStatements,
   sqlLiteral,
   clampLimit,
@@ -192,6 +193,27 @@ export const sqlite: Dialect = {
       } catch (error) {
         db.prepare('ROLLBACK').run()
         throw error
+      }
+    } finally {
+      db.close()
+    }
+  },
+
+  ddl: async (t, statements) => {
+    const db = await open(t, false)
+    let ran = 0
+    try {
+      db.prepare('BEGIN').run()
+      try {
+        for (const s of statements) {
+          db.prepare(s).run()
+          ran++
+        }
+        db.prepare('COMMIT').run()
+        return { ran }
+      } catch (error) {
+        db.prepare('ROLLBACK').run()
+        throw ddlFailure(error, ran, statements.length, true)
       }
     } finally {
       db.close()

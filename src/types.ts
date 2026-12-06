@@ -35,6 +35,31 @@ export type RowEdit =
   | { op: 'delete'; key: Record<string, Cell> }
   | { op: 'insert'; values: Record<string, Cell> }
 
+/** A column as the structure editor describes it; `default` is a SQL expression, such as 'x' or now(). */
+export interface ColumnDef {
+  name: string
+  type: string
+  nullable: boolean
+  default: string | null
+  pk?: boolean
+  autoIncrement?: boolean
+}
+
+/** One change the structure editor or the table creator asks for. */
+export type SchemaChange =
+  | { op: 'createTable'; columns: ColumnDef[] }
+  | { op: 'addColumn'; column: ColumnDef }
+  | { op: 'dropColumn'; name: string }
+  | { op: 'renameColumn'; from: string; to: string }
+  | { op: 'alterColumn'; current: ColumnDef; type?: string; nullable?: boolean; default?: string | null }
+  | { op: 'addIndex'; name: string; columns: string[]; unique: boolean }
+  | { op: 'dropIndex'; name: string }
+  | { op: 'addForeignKey'; name: string; columns: string[]; refSchema: string; refTable: string; refColumns: string[]; onDelete?: string }
+  | { op: 'dropForeignKey'; name: string }
+  | { op: 'renameTable'; to: string }
+  | { op: 'truncate' }
+  | { op: 'dropTable' }
+
 export interface TableStructure {
   columns: { name: string; type: string; nullable: boolean; default: string | null; pk: boolean }[]
   indexes: { name: string; unique: boolean; definition: string }[]
