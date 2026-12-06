@@ -294,7 +294,8 @@ async function structure(conn: Conn, schema: string, table: string): Promise<Tab
       name: String(name),
       type: String(type),
       nullable: nullable === 'YES',
-      default: dflt === null ? null : String(dflt),
+      // MariaDB reports "no default" as the text NULL.
+      default: dflt === null || dflt === 'NULL' ? null : String(dflt),
       pk: key === 'PRI'
     })),
     indexes: indexes.map(([name, nonUnique, cols]) => ({ name: String(name), unique: Number(nonUnique) === 0, definition: `(${cols})` })),

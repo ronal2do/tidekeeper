@@ -12,7 +12,14 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = 
     if (key === 'class') el.className = String(value)
     else if (key === 'dataset') Object.assign(el.dataset, value)
     else if (key.startsWith('on') && typeof value === 'function') el.addEventListener(key.slice(2).toLowerCase(), value as EventListener)
-    else if (key in el) (el as unknown as Record<string, unknown>)[key] = value
+    else if (key in el) {
+      // Some properties are read-only (an input's `list`); their attribute still works.
+      try {
+        ;(el as unknown as Record<string, unknown>)[key] = value
+      } catch {
+        el.setAttribute(key, String(value))
+      }
+    }
     else el.setAttribute(key, String(value))
   }
   for (const child of children) if (child) el.append(child)

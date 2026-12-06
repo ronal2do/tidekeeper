@@ -5,6 +5,7 @@ import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
 import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure, Tone } from '../../src/types'
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
+import { structureEditor, tableCreator, type SchemaContext } from './schema-editor'
 import { closeRowDetail, copyControl, exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
 
@@ -524,7 +525,37 @@ function renderTables(): void {
     }
   })
   drawList()
-  pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter' }, search), list)
+  const create = h(
+    'button',
+    {
+      title: current()?.readOnly ? 'Read-only connection' : 'Create a table',
+      disabled: Boolean(current()?.readOnly),
+      onclick: () => $('results').replaceChildren(tableCreator(schemaContext()))
+    },
+    '+ Table'
+  )
+  pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter inline' }, search, create), list)
+}
+
+/** Where new tables go and what to show once schema changes ran. */
+function schemaContext(): SchemaContext {
+  const conn = current()!
+  // The database's default schema; a MySQL database with no tables yet is named in its detail.
+  const schema =
+    tables?.find((x) => DEFAULT_SCHEMAS.includes(x.schema))?.schema ??
+    tables?.[0]?.schema ??
+    (conn.kind === 'mssql' ? 'dbo' : conn.kind === 'sqlite' ? 'main' : conn.kind === 'mysql' || conn.kind === 'mariadb' ? conn.detail.split('/').pop()?.split(' ')[0] || '' : 'public')
+  return {
+    conn,
+    schema,
+    tables: tables ?? [],
+    done: async (table) => {
+      await loadTables()
+      const next = table && tables?.find((x) => x.name === table)
+      if (next) void preview(next)
+      else $('results').replaceChildren(h('p', { class: 'hint' }, table === null ? 'Table dropped.' : 'Done.'))
+    }
+  }
 }
 
 /** A literal for a quick WHERE, quoted the way every supported database accepts. */
@@ -948,6 +979,20 @@ async function preview(t: TableRef, initialWhere = ''): Promise<void> {
       const copyDdl = h('button', { class: 'icon small' }, 'Copy')
       copyDdl.addEventListener('click', () => void navigator.clipboard.writeText(s.ddl).then(() => (copyDdl.textContent = 'Copied'), () => (copyDdl.textContent = 'Copy blocked')))
       body.replaceChildren(
+        h(
+          'div',
+          { class: 'pad-x actions' },
+          h('span', { class: 'grow' }),
+          h(
+            'button',
+            {
+              disabled: Boolean(conn!.readOnly) || t.kind !== 'table',
+              title: conn!.readOnly ? 'Read-only connection' : t.kind !== 'table' ? 'Views have no editable structure' : 'Change columns, indexes and foreign keys',
+              onclick: () => body.replaceChildren(structureEditor(schemaContext(), t, s))
+            },
+            'Edit structure'
+          )
+        ),
         h('h4', { class: 'pad-x' }, `Columns (${s.columns.length})`),
         cols,
         h('h4', { class: 'pad-x' }, `Indexes (${s.indexes.length})`),
