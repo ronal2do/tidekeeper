@@ -68,10 +68,17 @@ export function resultTable(result: QueryResult, options: GridOptions = {}): HTM
     )
   }
   if (options.onRow) {
+    // A click waits a moment before opening the row: the drawer it opens would cover the cell
+    // and swallow the second click of a double-click, which edits.
+    let pending: ReturnType<typeof setTimeout> | undefined
     table.addEventListener('click', (e) => {
-      const tr = (e.target as HTMLElement).closest('tbody tr') as HTMLTableRowElement | null
-      if (tr) options.onRow!(Number(tr.dataset.index))
+      const target = e.target as HTMLElement
+      const tr = target.closest('tbody tr') as HTMLTableRowElement | null
+      clearTimeout(pending)
+      if (!tr || tr.dataset.index === undefined || target.closest('input, button') || e.detail > 1) return
+      pending = setTimeout(() => options.onRow!(Number(tr.dataset.index)), 250)
     })
+    table.addEventListener('dblclick', () => clearTimeout(pending))
   }
   appendRows(table, result.rows, 0)
   return table
