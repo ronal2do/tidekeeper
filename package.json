@@ -1,0 +1,16 @@
+{
+  "name": "tidekeeper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "vendor": "esbuild vendor/drivers.src.mjs --bundle --platform=node --format=esm --target=node20 --external:pg-native --outfile=vendor/drivers.mjs --banner:js=\"import { createRequire as __tkCreateRequire } from 'node:module'; const require = __tkCreateRequire(import.meta.url);\"",
+    "typecheck": "tsc -p ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.25.12",
+    "pg": "^8.23.1",
+    "typescript": "^5.9.3"
+  }
+}

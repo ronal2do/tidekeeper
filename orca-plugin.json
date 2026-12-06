@@ -1,0 +1,35 @@
+{
+  "manifestVersion": 2,
+  "id": "tidekeeper",
+  "name": "Tidekeeper",
+  "version": "0.1.0",
+  "description": "Browse and query the databases your workspaces use: Postgres and SQLite, found from each worktree's .env.",
+  "engines": {
+    "orca": ">=1.4.247"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "tidekeeper",
+        "title": "Tidekeeper",
+        "icon": "database",
+        "entry": "src/panel.tsx",
+        "ui": "components"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    },
+    {
+      "kind": "secrets:own"
+    },
+    {
+      "kind": "workspace:read"
+    }
+  ]
+}
