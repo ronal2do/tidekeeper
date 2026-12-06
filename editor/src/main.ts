@@ -11,7 +11,8 @@ import { classHighlighter } from '@lezer/highlight'
 import { basicSetup } from 'codemirror'
 import type {} from '../../src/protocol'
 import type { Connection, QueryResult } from '../../src/types'
-import { errorBox, message, resultTable } from './dom'
+import { errorBox, message, resultTable, type Sort } from './dom'
+import { exportControl, showRowDetail } from './views'
 import { statementAt } from './statements'
 
 /** The panel's views ask the SQL view to switch database or run a statement. */
@@ -32,11 +33,24 @@ const picker = $<HTMLSelectElement>('conn')
 const runButton = $<HTMLButtonElement>('run')
 const writeBox = $<HTMLInputElement>('write')
 const status = $<HTMLSpanElement>('status')
-const csvButton = $<HTMLButtonElement>('csv')
+// Export pages the last SELECT again with whole values, so it is not limited to the rows shown.
+const exporter = exportControl(() =>
+  lastRun
+    ? {
+        name: 'query',
+        sqlTable: '"query_result"',
+        page: (offset, limit) => orca.plugin.request('query.page', { id: lastRun!.id, sql: lastRun!.sql, limit, offset }, { timeoutMs: 90_000 })
+      }
+    : null
+)
+$('csv').replaceWith(exporter)
+exporter.hidden = true
 const results = $<HTMLDivElement>('results')
 
 let connections: Connection[] = []
 let last: QueryResult | null = null
+let lastRun: { id: string; sql: string } | null = null
+let sort: Sort | null = null
 let running = false
 const language = new Compartment()
 
@@ -130,10 +144,12 @@ async function runText(conn: Connection, text: string): Promise<void> {
       { id: conn.id, sql: text, limit: LIMIT, allowWrite: writeBox.checked },
       { timeoutMs: 90_000 }
     )
+    lastRun = { id: conn.id, sql: text }
+    sort = null
     render(last)
   } catch (error) {
     last = null
-    csvButton.disabled = true
+    lastRun = null
     results.replaceChildren(errorBox(message(error)))
     setStatus('Failed', 'danger')
   } finally {
@@ -147,8 +163,22 @@ function setStatus(text: string, tone: 'muted' | 'danger' | 'success'): void {
   status.dataset.tone = tone
 }
 
+/** Sorts the fetched rows in place of a new query: numbers by value, the rest as text, NULLs last. */
+function sorted(result: QueryResult, by: Sort | null): QueryResult {
+  if (!by) return result
+  const i = result.columns.indexOf(by.column)
+  const rows = [...result.rows].sort((a, b) => {
+    const x = a[i]
+    const y = b[i]
+    if (x === null || y === null) return x === y ? 0 : x === null ? 1 : -1
+    const order = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), undefined, { numeric: true })
+    return by.desc ? -order : order
+  })
+  return { ...result, rows }
+}
+
 function render(result: QueryResult): void {
-  csvButton.disabled = !result.columns.length
+  exporter.hidden = !result.columns.length || !orca.files
   if (!result.columns.length) {
     results.replaceChildren()
     setStatus(`${result.command || 'Done'} · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'} affected · ${result.ms} ms`, 'success')
@@ -156,22 +186,17 @@ function render(result: QueryResult): void {
   }
   const more = result.truncated ? ` (first ${result.rows.length}; add a LIMIT to see others)` : ''
   setStatus(`${result.rows.length} row${result.rows.length === 1 ? '' : 's'}${more} · ${result.ms} ms`, 'success')
-
-  results.replaceChildren(resultTable(result))
-}
-
-function csv(result: QueryResult): string {
-  const field = (v: unknown) => {
-    if (v === null) return ''
-    const s = String(v)
-    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
-  }
-  return [result.columns, ...result.rows].map((r) => r.map(field).join(',')).join('\r\n')
-}
-
-async function exportCsv(): Promise<void> {
-  if (!last || !orca.files) return
-  await orca.files.saveAs({ suggestedName: 'result.csv', mimeType: 'text/csv', data: csv(last) })
+  const shown = sorted(result, sort)
+  results.replaceChildren(
+    resultTable(shown, {
+      sort,
+      onSort: (next) => {
+        sort = next
+        render(result)
+      },
+      onRow: (i) => showRowDetail(shown.columns, shown.rows[i], `Row ${i + 1}`)
+    })
+  )
 }
 
 // ---- Editor -----------------------------------------------------------------------------------
@@ -233,8 +258,6 @@ doc.onReplace((text) => {
 
 picker.addEventListener('change', () => void connectionChanged(true))
 runButton.addEventListener('click', () => void run())
-csvButton.addEventListener('click', () => void exportCsv())
-csvButton.hidden = !orca.files
 
 // A worktree switch changes which databases its .env names.
 orca.on('workspace.changed', () => void loadConnections().catch(() => {}))

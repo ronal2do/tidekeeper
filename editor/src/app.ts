@@ -2,8 +2,10 @@
 // workbench a connection opens into, with Tables and Query tabs over one shared results grid.
 // The Query tab's editor lives in main.ts; the two talk through `tk:*` window events.
 import { emptyForm } from '../../src/form-defaults'
-import type { Connection, ConnectionForm, QueryResult, TableRef, Tone } from '../../src/types'
-import { appendRows, errorBox, h, message, resultTable } from './dom'
+import type { Connection, ConnectionForm, QueryResult, TableRef, TableStructure, Tone } from '../../src/types'
+import { appendRows, errorBox, h, message, resultTable, type Sort } from './dom'
+import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
+import { exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
 
 type View = 'connections' | 'workbench'
@@ -455,7 +457,7 @@ function renderTables(): void {
   pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter' }, search), list)
 }
 
-/** A table's rows into the shared results area, a page at a time. */
+/** A table in the shared results area: its data (filtered, sorted, page by page) or its structure. */
 async function preview(t: TableRef): Promise<void> {
   const conn = current()
   if (!conn) return
@@ -463,31 +465,246 @@ async function preview(t: TableRef): Promise<void> {
     row.classList.toggle('current', row.dataset.key === qualified(t))
   }
   const results = $('results')
-  results.replaceChildren(h('p', { class: 'hint' }, `Reading ${qualified(t)}…`))
+  let mode: 'data' | 'structure' = 'data'
+  let where = ''
+  let sort: Sort | null = null
+  let columns: string[] = []
+  const rows: QueryResult['rows'] = []
   let table: HTMLTableElement | null = null
-  let loaded = 0
-  const status = h('span', { class: 'muted small' })
+
+  const status = h('span', { class: 'muted small grow' })
+  const body = h('div', { class: 'grid' })
   const more = h('button', { class: 'wide' }, 'Load more')
+  const tabs = h(
+    'span',
+    { class: 'segmented small-seg', role: 'radiogroup', 'aria-label': 'Data or structure' },
+    ...(['data', 'structure'] as const).map((m) =>
+      h('button', { role: 'radio', 'aria-checked': String(m === mode), dataset: { mode: m }, onclick: () => setMode(m) }, m === 'data' ? 'Data' : 'Structure')
+    )
+  )
+  const filterBox = h('input', {
+    type: 'search',
+    class: 'mono',
+    placeholder: "WHERE …   e.g. status = 'active' AND created_at > now() - interval '7 days'",
+    onkeydown: (e: KeyboardEvent) => {
+      if (e.key === 'Enter') {
+        where = (e.target as HTMLInputElement).value
+        void reload()
+      }
+    },
+    onsearch: (e: Event) => {
+      if (!(e.target as HTMLInputElement).value && where) {
+        where = ''
+        void reload()
+      }
+    }
+  })
+  const exporter = exportControl(() => ({
+    name: t.name,
+    sqlTable: sqlName(t),
+    page: (offset, limit) =>
+      orca.plugin.request('table.preview', {
+        id: conn.id,
+        schema: t.schema,
+        table: t.name,
+        limit,
+        offset,
+        full: true,
+        ...(where ? { where } : {}),
+        ...(sort ? { orderBy: sort } : {})
+      })
+  }))
+  const importButton = h('button', { title: conn.readOnly ? `${conn.name} is in read-only mode` : 'Insert rows from a CSV or JSON file', disabled: Boolean(conn.readOnly), onclick: () => pickImport(conn, t, () => void preview(t)) }, 'Import…')
+  const filterRow = h('div', { class: 'pad-x filter-row' }, filterBox)
+  const tools = h('div', { class: 'pad-x tools' }, exporter, importButton)
+
+  results.replaceChildren(
+    h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), tabs, status),
+    tools,
+    filterRow,
+    body,
+    more
+  )
+
+  function setMode(m: 'data' | 'structure'): void {
+    mode = m
+    for (const b of Array.from(tabs.querySelectorAll<HTMLButtonElement>('button'))) b.setAttribute('aria-checked', String(b.dataset.mode === m))
+    filterRow.hidden = m !== 'data'
+    tools.hidden = m !== 'data'
+    if (m === 'data') void reload()
+    else void structure()
+  }
+
+  async function reload(): Promise<void> {
+    rows.length = 0
+    table = null
+    body.replaceChildren(h('p', { class: 'hint' }, `Reading ${qualified(t)}…`))
+    more.hidden = true
+    await page()
+  }
 
   async function page(): Promise<void> {
     more.disabled = true
     try {
-      const result: QueryResult = await orca.plugin.request('table.preview', { id: conn!.id, schema: t.schema, table: t.name, limit: PAGE, offset: loaded })
+      const result: QueryResult = await orca.plugin.request('table.preview', {
+        id: conn!.id,
+        schema: t.schema,
+        table: t.name,
+        limit: PAGE,
+        offset: rows.length,
+        ...(where ? { where } : {}),
+        ...(sort ? { orderBy: sort } : {})
+      })
+      if (mode !== 'data') return
+      columns = result.columns
       if (!table) {
-        table = resultTable(result)
-        results.replaceChildren(h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), status), table, more)
-      } else appendRows(table, result.rows, loaded)
-      loaded += result.rows.length
-      status.textContent = `${loaded}${result.truncated ? '+' : ''} rows · ${result.ms} ms`
+        table = resultTable(result, {
+          sort,
+          onSort: (next) => {
+            sort = next
+            void reload()
+          },
+          onRow: (i) => showRowDetail(columns, rows[i], `${qualified(t)} · row ${i + 1}`)
+        })
+        body.replaceChildren(table)
+      } else appendRows(table, result.rows, rows.length)
+      rows.push(...result.rows)
+      status.textContent = `${rows.length}${result.truncated ? '+' : ''} rows${where ? ' (filtered)' : ''} · ${result.ms} ms`
       more.hidden = !result.truncated
     } catch (error) {
-      results.replaceChildren(errorBox(message(error)))
+      body.replaceChildren(errorBox(message(error)))
+      status.textContent = ''
     } finally {
       more.disabled = false
     }
   }
+
+  async function structure(): Promise<void> {
+    more.hidden = true
+    status.textContent = ''
+    body.replaceChildren(h('p', { class: 'hint' }, `Reading the structure of ${qualified(t)}…`))
+    try {
+      const s: TableStructure = await orca.plugin.request('table.structure', { id: conn!.id, schema: t.schema, table: t.name })
+      if (mode !== 'structure') return
+      const cols = resultTable({
+        columns: ['column', 'type', 'nullable', 'default', 'key'],
+        rows: s.columns.map((c) => [c.name, c.type, c.nullable ? 'yes' : 'no', c.default, c.pk ? 'PK' : null]),
+        rowCount: s.columns.length,
+        truncated: false,
+        ms: 0,
+        command: ''
+      })
+      const copyDdl = h('button', { class: 'icon small' }, 'Copy')
+      copyDdl.addEventListener('click', () => void navigator.clipboard.writeText(s.ddl).then(() => (copyDdl.textContent = 'Copied'), () => (copyDdl.textContent = 'Copy blocked')))
+      body.replaceChildren(
+        h('h4', { class: 'pad-x' }, `Columns (${s.columns.length})`),
+        cols,
+        h('h4', { class: 'pad-x' }, `Indexes (${s.indexes.length})`),
+        s.indexes.length
+          ? h('ul', { class: 'defs' }, ...s.indexes.map((i) => h('li', {}, h('strong', {}, i.name), i.unique ? badge('unique') : null, h('code', {}, i.definition))))
+          : h('p', { class: 'muted pad-x' }, 'None.'),
+        h('h4', { class: 'pad-x' }, `Foreign keys (${s.foreignKeys.length})`),
+        s.foreignKeys.length
+          ? h('ul', { class: 'defs' }, ...s.foreignKeys.map((k) => h('li', {}, h('strong', {}, k.name), h('code', {}, k.definition))))
+          : h('p', { class: 'muted pad-x' }, 'None.'),
+        h('h4', { class: 'pad-x ddl-head' }, h('span', { class: 'grow' }, 'DDL'), copyDdl),
+        h('pre', { class: 'ddl' }, s.ddl)
+      )
+    } catch (error) {
+      body.replaceChildren(errorBox(message(error)))
+    }
+  }
+
   more.addEventListener('click', () => void page())
-  await page()
+  await reload()
+}
+
+// ---- Import -----------------------------------------------------------------------------------
+
+const BATCH = 500
+
+/** Asks for a CSV or JSON file, then shows the column mapping and a preview before anything is written. */
+function pickImport(conn: Connection, t: TableRef, done: () => void): void {
+  const input = h('input', { type: 'file', accept: '.csv,.json,text/csv,application/json', hidden: true })
+  input.addEventListener('change', async () => {
+    const file = input.files?.[0]
+    input.remove()
+    if (!file) return
+    const results = $('results')
+    try {
+      const text = await file.text()
+      const parsed = /\.json$/i.test(file.name) || /^\s*[[{]/.test(text) ? parseJsonRows(text) : parseCsv(text)
+      const s: TableStructure = await orca.plugin.request('table.structure', { id: conn.id, schema: t.schema, table: t.name })
+      importScreen(conn, t, file.name, parsed, s.columns.map((c) => c.name), done)
+    } catch (error) {
+      results.prepend(errorBox(`Could not read ${file.name}: ${message(error)}`))
+    }
+  })
+  document.body.append(input)
+  input.click()
+}
+
+function importScreen(conn: Connection, t: TableRef, fileName: string, parsed: Parsed, tableColumns: string[], done: () => void): void {
+  const results = $('results')
+  const mapping = autoMap(parsed.columns, tableColumns)
+  let emptyAsNull = true
+  const note = h('p', { class: 'note pad-x' })
+  const go = h('button', { class: 'primary' }, `Import ${parsed.rows.length} rows`)
+
+  const selects = parsed.columns.map((c, i) => {
+    const sel = h('select', { class: 'compact', 'aria-label': `Column for ${c}` })
+    sel.append(new Option('— skip —', ''))
+    for (const tc of tableColumns) sel.append(new Option(tc, tc, false, mapping[i] === tc))
+    sel.addEventListener('change', () => (mapping[i] = sel.value || null))
+    return sel
+  })
+  const sample = parsed.rows.slice(0, 5)
+  const grid = h(
+    'table',
+    {},
+    h('thead', {}, h('tr', {}, ...parsed.columns.map((c, i) => h('th', {}, h('div', {}, c), selects[i])))),
+    h('tbody', {}, ...sample.map((r) => h('tr', {}, ...r.map((v) => h('td', { class: v === null ? 'null' : undefined }, v === null ? 'NULL' : v)))))
+  )
+
+  go.addEventListener('click', async () => {
+    const used = mapping.map((m, i) => [m, i] as const).filter((p): p is readonly [string, number] => p[0] !== null)
+    if (!used.length) {
+      note.textContent = 'Map at least one column.'
+      note.dataset.tone = 'danger'
+      return
+    }
+    go.disabled = true
+    let inserted = 0
+    try {
+      for (let i = 0; i < parsed.rows.length; i += BATCH) {
+        const batch = parsed.rows.slice(i, i + BATCH).map((r) => used.map(([, c]) => (emptyAsNull && r[c] === '' ? null : r[c])))
+        note.dataset.tone = 'muted'
+        note.textContent = `Inserting ${i + 1}–${i + batch.length} of ${parsed.rows.length}…`
+        inserted += (await orca.plugin.request('table.import', { id: conn.id, schema: t.schema, table: t.name, columns: used.map(([m]) => m), rows: batch }, { timeoutMs: 120_000 })).inserted
+      }
+      note.dataset.tone = 'success'
+      note.textContent = `Imported ${inserted} rows into ${qualified(t)}.`
+      setTimeout(done, 1200)
+    } catch (error) {
+      note.dataset.tone = 'danger'
+      note.textContent = `${inserted ? `${inserted} rows went in, then a batch failed and was rolled back: ` : 'Nothing was imported: '}${message(error)}`
+      go.disabled = false
+    }
+  })
+
+  results.replaceChildren(
+    h('div', { class: 'pad-x preview-head' }, h('strong', { class: 'grow' }, `Import ${fileName} into ${qualified(t)}`), h('button', { class: 'icon', title: 'Cancel', onclick: done }, '✕')),
+    h('p', { class: 'muted small pad-x' }, `${parsed.rows.length} rows, ${parsed.columns.length} columns. Pick the table column for each file column; the first ${sample.length} rows show below. Each batch of ${BATCH} goes in one transaction.`),
+    h('div', { class: 'grid import-grid' }, grid),
+    h(
+      'label',
+      { class: 'check pad-x' },
+      h('input', { type: 'checkbox', checked: emptyAsNull, onchange: (e: Event) => (emptyAsNull = (e.target as HTMLInputElement).checked) }),
+      h('span', {}, 'Empty cells as NULL')
+    ),
+    note,
+    h('div', { class: 'pad-x actions' }, h('span', { class: 'grow' }), go)
+  )
 }
 
 // ---- Start ------------------------------------------------------------------------------------

@@ -27,20 +27,50 @@ export function errorBox(text: string): HTMLElement {
   return h('div', { class: 'error' }, text)
 }
 
-/** Rows as a grid with a sticky header and row numbers; `start` numbers rows after a page. */
-export function resultTable(result: QueryResult, start = 0): HTMLTableElement {
-  const table = h('table')
+export type Sort = { column: string; desc?: boolean }
+export type GridOptions = {
+  /** The column the rows are sorted by; its header shows ▲ or ▼. */
+  sort?: Sort | null
+  /** A header was clicked: sort by it, flipping the direction on a second click. */
+  onSort?: (sort: Sort) => void
+  /** A row was clicked, by its index among all rows drawn so far. */
+  onRow?: (index: number) => void
+}
+
+/** Rows as a grid with a sticky header and row numbers. */
+export function resultTable(result: QueryResult, options: GridOptions = {}): HTMLTableElement {
+  const table = h('table', { class: options.onRow ? 'clickable' : undefined })
   const head = table.createTHead().insertRow()
   head.append(h('th', { class: 'n' }, '#'))
-  for (const name of result.columns) head.append(h('th', {}, name))
-  appendRows(table, result.rows, start)
+  for (const name of result.columns) {
+    const sorted = options.sort?.column === name
+    const label = sorted ? `${name} ${options.sort?.desc ? '▼' : '▲'}` : name
+    head.append(
+      options.onSort
+        ? h(
+            'th',
+            { class: 'sortable', title: 'Sort by this column', onclick: () => options.onSort!({ column: name, desc: sorted && !options.sort?.desc }) },
+            label
+          )
+        : h('th', {}, label)
+    )
+  }
+  if (options.onRow) {
+    table.addEventListener('click', (e) => {
+      const tr = (e.target as HTMLElement).closest('tbody tr') as HTMLTableRowElement | null
+      if (tr) options.onRow!(Number(tr.dataset.index))
+    })
+  }
+  appendRows(table, result.rows, 0)
   return table
 }
 
+/** `start` numbers rows after the ones already drawn. */
 export function appendRows(table: HTMLTableElement, rows: QueryResult['rows'], start: number): void {
   const body = table.tBodies[0] ?? table.createTBody()
   rows.forEach((row, i) => {
     const tr = body.insertRow()
+    tr.dataset.index = String(start + i)
     tr.append(h('td', { class: 'n' }, String(start + i + 1)))
     for (const value of row) {
       if (value === null) tr.append(h('td', { class: 'null' }, 'NULL'))

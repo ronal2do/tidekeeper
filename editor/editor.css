@@ -1,4 +1,9 @@
 /* Colours come from Orca's theme (--orca-*); syntax colours switch with the light/dark class. */
+
+/* `hidden` must win over the display rules below (flex rows, the export control). */
+[hidden] {
+  display: none !important;
+}
 html,
 body {
   height: 100%;
@@ -599,4 +604,141 @@ button.icon.small {
 .table-row.current button.icon.small,
 button.icon.small:focus-visible {
   opacity: 1;
+}
+
+/* ---- Data view: sorting, row detail, structure, export, import ---- */
+th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+th.sortable:hover {
+  color: var(--orca-foreground);
+  background: var(--orca-accent);
+}
+table.clickable tbody tr {
+  cursor: pointer;
+}
+.mono {
+  font-family: var(--orca-font-mono);
+  font-size: 12px;
+}
+.preview-head {
+  gap: 8px;
+}
+.tools,
+.filter-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding-bottom: 6px;
+  flex-wrap: wrap;
+}
+.export {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+}
+select.compact {
+  width: auto;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.segmented.small-seg {
+  display: inline-flex;
+}
+.segmented.small-seg button {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.drawer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 60%;
+  display: flex;
+  flex-direction: column;
+  background: var(--orca-popover);
+  color: var(--orca-popover-foreground);
+  border-top: 1px solid var(--orca-border);
+  box-shadow: 0 -8px 24px rgb(0 0 0 / 0.25);
+  z-index: 10;
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--orca-border);
+}
+.fields {
+  margin: 0;
+  padding: 8px 12px 16px;
+  overflow: auto;
+}
+.fields dt {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--orca-muted-foreground);
+  margin-top: 8px;
+}
+.fields dd {
+  margin: 2px 0 0;
+}
+.fields pre {
+  margin: 0;
+  font-family: var(--orca-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.fields dd.null pre {
+  color: var(--orca-muted-foreground);
+  font-style: italic;
+}
+.fields dt button.icon.small {
+  opacity: 0.6;
+}
+#results h4 {
+  margin: 12px 0 6px;
+  font-size: 12px;
+}
+.ddl-head {
+  display: flex;
+  align-items: center;
+}
+.defs {
+  margin: 0;
+  padding: 0 12px 0 28px;
+  font-size: 12px;
+}
+.defs li {
+  margin: 4px 0;
+}
+.defs code {
+  display: block;
+  font-family: var(--orca-font-mono);
+  color: var(--orca-muted-foreground);
+  word-break: break-word;
+}
+.defs .badge {
+  margin-left: 6px;
+}
+pre.ddl {
+  margin: 0 12px 16px;
+  padding: 10px;
+  border: 1px solid var(--orca-border);
+  border-radius: var(--orca-radius);
+  font-family: var(--orca-font-mono);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.import-grid th {
+  vertical-align: top;
+}
+.import-grid th select {
+  margin-top: 4px;
+  font-weight: normal;
 }
