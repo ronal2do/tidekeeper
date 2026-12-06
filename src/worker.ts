@@ -4,8 +4,10 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { discover, resolveWorkspaceUrl, withReason, kindOf } from './discover'
-import { listColumns, listTables, previewTable, runQuery, testConnection } from './drivers'
+import { listColumns, listTables, previewTable, queryPage, runQuery, testConnection } from './drivers'
 import { describe, formFromTarget, formFromUrl, parseSecret, targetFromForm } from './forms'
+import { importRows } from './importer'
+import { tableStructure } from './structure'
 import type { Connection, ConnectionForm, Target } from './types'
 
 const SAVED = 'connections'
@@ -135,7 +137,17 @@ export default function activate(orca: OrcaWorkerApi): void {
     return runQuery(target, sql, { limit, allowWrite })
   })
 
-  orca.panels.handle('table.preview', async ({ id, schema, table, limit, offset }) =>
-    previewTable(await targetFor(orca, id), schema, table, limit, offset)
+  orca.panels.handle('table.preview', async ({ id, schema, table, ...opts }) =>
+    previewTable(await targetFor(orca, id), schema, table, opts)
   )
+
+  orca.panels.handle('query.page', async ({ id, sql, limit, offset }) => queryPage(await targetFor(orca, id), sql, limit, offset))
+
+  orca.panels.handle('table.structure', async ({ id, schema, table }) => tableStructure(await targetFor(orca, id), schema, table))
+
+  orca.panels.handle('table.import', async ({ id, schema, table, columns, rows }) => {
+    const { target, conn } = await resolve(orca, id)
+    if (conn?.readOnly) throw new Error(`${conn.name} is in read-only mode; edit the connection to import into it.`)
+    return importRows(target, schema, table, columns, rows)
+  })
 }

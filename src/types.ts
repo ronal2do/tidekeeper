@@ -17,7 +17,14 @@ export interface Connection {
   color?: Tone
 }
 
-export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+export interface TableStructure {
+  columns: { name: string; type: string; nullable: boolean; default: string | null; pk: boolean }[]
+  indexes: { name: string; unique: boolean; definition: string }[]
+  foreignKeys: { name: string; definition: string }[]
+  ddl: string
+}
+
+export type Tone ='neutral' | 'accent' | 'success' | 'warning' | 'danger'
 
 export interface SslOptions {
   /** Refuse a server certificate no trusted CA signed. */

@@ -10,20 +10,21 @@ const MAX_LIMIT = 1000
 const MAX_TEXT = 400
 const STATEMENT_TIMEOUT_MS = 60_000
 
-export type RunOptions = { limit?: number; allowWrite?: boolean }
+/** `full` keeps long text and binary whole, for export and the row detail; the grid clips them. */
+export type RunOptions = { limit?: number; allowWrite?: boolean; full?: boolean }
 
-export function toCell(v: unknown): Cell {
+export function toCell(v: unknown, full = false): Cell {
   if (v === null || v === undefined) return null
   if (typeof v === 'boolean') return v
   if (typeof v === 'number') return Number.isFinite(v) ? v : String(v)
   if (typeof v === 'bigint') return v.toString()
-  if (typeof v === 'string') return clip(v)
+  if (typeof v === 'string') return full ? v : clip(v)
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? String(v) : v.toISOString()
   if (v instanceof Uint8Array) {
-    const hex = Buffer.from(v.subarray(0, 48)).toString('hex')
-    return `\\x${hex}${v.length > 48 ? '…' : ''}`
+    const shown = full ? v : v.subarray(0, 48)
+    return `\\x${Buffer.from(shown).toString('hex')}${shown.length < v.length ? '…' : ''}`
   }
-  return clip(JSON.stringify(v))
+  return full ? JSON.stringify(v) : clip(JSON.stringify(v))
 }
 
 function clip(text: string): string {
@@ -77,7 +78,7 @@ export function pgOptions(t: Target): Record<string, unknown> {
   }
 }
 
-async function withPg<T>(t: Target, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
+export async function withPg<T>(t: Target, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
   const client = new pg.Client({ ...pgOptions(t), connectionTimeoutMillis: 8000, types: pgTypes })
   await client.connect()
   try {
@@ -121,7 +122,7 @@ async function pgRun(t: Target, sql: string, opts: RunOptions): Promise<QueryRes
       await client.query(opts.allowWrite ? 'COMMIT' : 'ROLLBACK')
       return {
         columns: fields.map((f) => f.name),
-        rows: rows.slice(0, limit).map((r) => r.map(toCell)),
+        rows: rows.slice(0, limit).map((r) => r.map((v) => toCell(v, opts.full))),
         rowCount,
         truncated: rows.length > limit,
         ms: Date.now() - started,
@@ -186,7 +187,7 @@ type SqliteStatement = {
 }
 type SqliteDb = { prepare(sql: string): SqliteStatement; close(): void }
 
-async function openSqlite(t: Target, readOnly: boolean): Promise<SqliteDb> {
+export async function openSqlite(t: Target, readOnly: boolean): Promise<SqliteDb> {
   let mod: { DatabaseSync: new (path: string, options?: { readOnly?: boolean }) => SqliteDb }
   try {
     mod = (await import('node:sqlite')) as never
@@ -217,10 +218,10 @@ async function sqliteRun(t: Target, sql: string, opts: RunOptions, params: unkno
     }
     let columns = declared?.map((c) => c.name) ?? []
     const rows = fetched.slice(0, limit).map((row) => {
-      if (Array.isArray(row)) return row.map(toCell)
+      if (Array.isArray(row)) return row.map((v) => toCell(v, opts.full))
       const obj = row as Record<string, unknown>
       if (!columns.length) columns = Object.keys(obj)
-      return columns.map((c) => toCell(obj[c]))
+      return columns.map((c) => toCell(obj[c], opts.full))
     })
     return {
       columns,
@@ -285,17 +286,39 @@ export function listColumns(t: Target): Promise<ColumnMap> {
   return unsupported(t)
 }
 
-export function previewTable(t: Target, schema: string, table: string, limit?: number, offset = 0): Promise<QueryResult> {
-  const kind = t.kind
-  const n = clampLimit(limit)
-  const skip = Math.max(0, Math.floor(offset))
-  if (kind === 'postgres') {
-    return pgRun(t, `SELECT * FROM ${quoteIdent(schema)}.${quoteIdent(table)} OFFSET ${skip}`, { limit: n })
+export type PreviewOptions = {
+  limit?: number
+  offset?: number
+  /** A WHERE condition the person typed; it runs in the same read-only transaction as any read. */
+  where?: string
+  orderBy?: { column: string; desc?: boolean }
+  full?: boolean
+}
+
+/** A page of a table, optionally filtered and sorted. */
+export function previewTable(t: Target, schema: string, table: string, opts: PreviewOptions = {}): Promise<QueryResult> {
+  const n = clampLimit(opts.limit)
+  const skip = Math.max(0, Math.floor(opts.offset ?? 0))
+  const condition = opts.where ? stripSemicolons(opts.where) : ''
+  const where = condition ? ` WHERE (${condition})` : ''
+  const order = opts.orderBy ? ` ORDER BY ${quoteIdent(opts.orderBy.column)} ${opts.orderBy.desc ? 'DESC' : 'ASC'}` : ''
+  const run = { limit: n, full: opts.full }
+  if (t.kind === 'postgres') {
+    return pgRun(t, `SELECT * FROM ${quoteIdent(schema)}.${quoteIdent(table)}${where}${order} OFFSET ${skip}`, run)
   }
-  if (kind === 'sqlite') {
-    return sqliteRun(t, `SELECT * FROM ${quoteIdent(table)} LIMIT ? OFFSET ?`, { limit: n }, [n + 1, skip])
+  if (t.kind === 'sqlite') {
+    return sqliteRun(t, `SELECT * FROM ${quoteIdent(table)}${where}${order} LIMIT ? OFFSET ?`, run, [n + 1, skip])
   }
   return unsupported(t)
+}
+
+/** A page of a SELECT's rows, whole values, for exporting a query's result. */
+export function queryPage(t: Target, sql: string, limit: number, offset: number): Promise<QueryResult> {
+  const inner = stripSemicolons(sql)
+  if (!/^\s*(select|with|values|table)\b/i.test(inner)) throw new Error('Only a SELECT (or WITH … SELECT) can be exported.')
+  const n = clampLimit(limit)
+  const skip = Math.max(0, Math.floor(offset))
+  return runQuery(t, `SELECT * FROM (${inner}) AS tidekeeper_export LIMIT ${n + 1} OFFSET ${skip}`, { limit: n, full: true })
 }
 
 export async function testConnection(t: Target): Promise<string> {

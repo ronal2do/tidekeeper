@@ -161,3 +161,64 @@ test('refuses writes on a read-only connection even with Allow writes on', async
   assert.equal((await worker.request('query.run', { id: conn.id, sql: 'SELECT count(*) FROM pods' })).rows[0][0], 3)
   await worker.deactivate()
 })
+
+test('filters and sorts a preview, and keeps long values whole when asked', async () => {
+  const path = await workspaceWithDb()
+  const worker = await mountWorker(main, { host: hostFor(path) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  const sorted = await worker.request('table.preview', { id, schema: 'main', table: 'pods', where: 'size > 20', orderBy: { column: 'size', desc: true } })
+  assert.deepEqual(sorted.rows.map((r) => r[1]), ['L', 'J'])
+  await assert.rejects(worker.request('table.preview', { id, schema: 'main', table: 'pods', where: 'nope = 1' }), /no such column/)
+
+  const long = 'x'.repeat(1000)
+  await worker.request('query.run', { id, sql: `UPDATE pods SET name = '${long}' WHERE id = 1`, allowWrite: true })
+  const clipped = await worker.request('table.preview', { id, schema: 'main', table: 'pods', limit: 1 })
+  assert.ok(String(clipped.rows[0][1]).length < 500)
+  const whole = await worker.request('table.preview', { id, schema: 'main', table: 'pods', limit: 1, full: true })
+  assert.equal(whole.rows[0][1], long)
+  await worker.deactivate()
+})
+
+test('pages a SELECT for export and refuses anything else', async () => {
+  const worker = await mountWorker(main, { host: hostFor(await workspaceWithDb()) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  const first = await worker.request('query.page', { id, sql: 'SELECT name FROM pods ORDER BY id;', limit: 2, offset: 0 })
+  assert.deepEqual(first.rows, [['J'], ['K']])
+  assert.equal(first.truncated, true)
+  const last = await worker.request('query.page', { id, sql: 'SELECT name FROM pods ORDER BY id', limit: 2, offset: 2 })
+  assert.deepEqual(last.rows, [['L']])
+  assert.equal(last.truncated, false)
+  await assert.rejects(worker.request('query.page', { id, sql: 'DELETE FROM pods', limit: 2, offset: 0 }), /Only a SELECT/)
+  await worker.deactivate()
+})
+
+test('reads a SQLite table structure', async () => {
+  const worker = await mountWorker(main, { host: hostFor(await workspaceWithDb()) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  const s = await worker.request('table.structure', { id, schema: 'main', table: 'pods' })
+  assert.deepEqual(
+    s.columns.map((c) => [c.name, c.type, c.pk]),
+    [
+      ['id', 'INTEGER', true],
+      ['name', 'TEXT', false],
+      ['size', 'INTEGER', false]
+    ]
+  )
+  assert.match(s.ddl, /^CREATE TABLE pods/)
+  await worker.deactivate()
+})
+
+test('imports a batch in one transaction, or none of it', async () => {
+  const worker = await mountWorker(main, { host: hostFor(await workspaceWithDb()) })
+  const id = (await worker.request('conn.list')).detected[0].id
+  const done = await worker.request('table.import', { id, schema: 'main', table: 'pods', columns: ['name', 'size'], rows: [['M', '5'], ['N', null]] })
+  assert.equal(done.inserted, 2)
+  // id 1 exists: the whole batch rolls back, M2 included.
+  await assert.rejects(
+    worker.request('table.import', { id, schema: 'main', table: 'pods', columns: ['id', 'name'], rows: [['99', 'M2'], ['1', 'dup']] }),
+    /UNIQUE|constraint/i
+  )
+  const count = await worker.request('query.run', { id, sql: 'SELECT count(*), sum(name = \'M2\') FROM pods' })
+  assert.deepEqual(count.rows[0], [5, 0])
+  await worker.deactivate()
+})

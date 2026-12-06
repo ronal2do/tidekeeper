@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Connection, ConnectionForm, QueryResult, TableRef } from './types'
+import type { Connection, ConnectionForm, QueryResult, TableRef, TableStructure } from './types'
 
 declare module 'orca' {
   interface PluginRequests {
@@ -29,9 +29,27 @@ declare module 'orca' {
       input: { id: string; sql: string; limit?: number; allowWrite?: boolean }
       output: QueryResult
     }
+    /** A page of a table; `where` and `orderBy` filter and sort it, `full` keeps long values whole. */
     'table.preview': {
-      input: { id: string; schema: string; table: string; limit?: number; offset?: number }
+      input: {
+        id: string
+        schema: string
+        table: string
+        limit?: number
+        offset?: number
+        where?: string
+        orderBy?: { column: string; desc?: boolean }
+        full?: boolean
+      }
       output: QueryResult
+    }
+    /** A page of a SELECT's result with whole values, for exporting it. */
+    'query.page': { input: { id: string; sql: string; limit: number; offset: number }; output: QueryResult }
+    'table.structure': { input: { id: string; schema: string; table: string }; output: TableStructure }
+    /** Inserts one batch in one transaction; refused on a read-only connection. */
+    'table.import': {
+      input: { id: string; schema: string; table: string; columns: string[]; rows: (string | null)[][] }
+      output: { inserted: number }
     }
   }
 
