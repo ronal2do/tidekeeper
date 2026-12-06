@@ -4,6 +4,27 @@ import type { Cell, QueryResult } from '../../src/types'
 export type ExportFormat = 'csv' | 'json' | 'sql'
 export type Parsed = { columns: string[]; rows: (string | null)[][] }
 
+// ---- Copy ---------------------------------------------------------------------------------------
+
+/** A Markdown table, pipes and line breaks escaped. */
+export function toMarkdown(result: Pick<QueryResult, 'columns' | 'rows'>): string {
+  const cell = (v: Cell) => (v === null ? 'NULL' : String(v)).replace(/\|/g, '\\|').replace(/\r?\n/g, '<br>')
+  return [
+    `| ${result.columns.map((c) => cell(c)).join(' | ')} |`,
+    `| ${result.columns.map(() => '---').join(' | ')} |`,
+    ...result.rows.map((r) => `| ${r.map(cell).join(' | ')} |`)
+  ].join('\n')
+}
+
+/** Tab-separated, which Excel, Numbers and Sheets paste as cells. */
+export function toTsv(result: Pick<QueryResult, 'columns' | 'rows'>): string {
+  const cell = (v: Cell) => {
+    const s = v === null ? '' : String(v)
+    return /[\t\n\r"]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
+  }
+  return [result.columns.map(cell), ...result.rows.map((r) => r.map(cell))].map((r) => r.join('\t')).join('\r\n')
+}
+
 // ---- Export -------------------------------------------------------------------------------------
 
 function csvField(v: Cell): string {

@@ -1,7 +1,7 @@
 // Pieces the panel and the .sql tab share: the row detail drawer and the export control.
 import type { Cell, QueryResult } from '../../src/types'
 import { h, message } from './dom'
-import { MIME, serialize, type ExportFormat } from './formats'
+import { MIME, serialize, toMarkdown, toTsv, type ExportFormat } from './formats'
 
 /** Copies text; frames may refuse the clipboard, so say whether it worked. */
 async function copy(text: string, button: HTMLButtonElement): Promise<void> {
@@ -151,4 +151,26 @@ export function exportControl(source: () => ExportSource | null): HTMLElement {
   const wrap = h('span', { class: 'export' }, format, button, failure)
   wrap.hidden = !orca.files
   return wrap
+}
+
+/** "Copy as" for the rows on screen: Markdown, Excel (tab-separated), CSV or JSON. */
+export function copyControl(rows: () => Pick<QueryResult, 'columns' | 'rows'> | null): HTMLElement {
+  const format = h('select', { 'aria-label': 'Copy format', class: 'compact' })
+  for (const [value, label] of [
+    ['markdown', 'Markdown'],
+    ['tsv', 'Excel'],
+    ['csv', 'CSV'],
+    ['json', 'JSON']
+  ]) {
+    format.append(new Option(label, value))
+  }
+  const button = h('button', { title: 'Copy the rows shown' }, 'Copy')
+  button.addEventListener('click', async () => {
+    const data = rows()
+    if (!data) return
+    const text =
+      format.value === 'markdown' ? toMarkdown(data) : format.value === 'tsv' ? toTsv(data) : serialize(data, format.value as ExportFormat)
+    await copy(text, button)
+  })
+  return h('span', { class: 'export' }, format, button)
 }

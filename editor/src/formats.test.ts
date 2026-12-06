@@ -1,5 +1,5 @@
 import { assert, test } from 'orca/testing'
-import { autoMap, parseCsv, parseJsonRows, serialize } from './formats'
+import { autoMap, parseCsv, parseJsonRows, serialize, toMarkdown, toTsv } from './formats'
 
 const result = { columns: ['id', 'name', 'note'], rows: [[1, "O'Neil", null], [2, 'a,"b"', 'line\nbreak']] as (string | number | null)[][] }
 
@@ -36,4 +36,10 @@ test('reads JSON rows and maps columns by name', () => {
   })
   assert.throws(() => parseJsonRows('{"a":1}'), /array of objects/)
   assert.deepEqual(autoMap(['Pod Name', 'SIZE', 'extra'], ['pod_name', 'size']), ['pod_name', 'size', null])
+})
+
+test('copies as Markdown and as Excel cells', () => {
+  const r = { columns: ['a', 'b|c'], rows: [[1, 'x|y\nz'], [null, 'tab\there']] as (string | number | null)[][] }
+  assert.equal(toMarkdown(r), '| a | b\\|c |\n| --- | --- |\n| 1 | x\\|y<br>z |\n| NULL | tab\there |')
+  assert.equal(toTsv(r), 'a\tb|c\r\n1\t"x|y\nz"\r\n\t"tab\there"')
 })

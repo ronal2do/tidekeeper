@@ -5,7 +5,7 @@ import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
 import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure, Tone } from '../../src/types'
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
-import { closeRowDetail, exportControl, showRowDetail } from './views'
+import { closeRowDetail, copyControl, exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
 
 type View = 'connections' | 'workbench'
@@ -623,7 +623,8 @@ async function preview(t: TableRef, initialWhere = ''): Promise<void> {
   )
   const addRow = h('button', { title: 'Stage a new row', onclick: () => stageInsert() }, '+ Row')
   const filterRow = h('div', { class: 'pad-x filter-row' }, filterBox)
-  const tools = h('div', { class: 'pad-x tools' }, exporter, importButton, addRow, editNote)
+  const copier = copyControl(() => (rows.length ? { columns, rows } : null))
+  const tools = h('div', { class: 'pad-x tools' }, exporter, copier, importButton, addRow, editNote)
 
   results.replaceChildren(
     h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), tabs, status),

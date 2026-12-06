@@ -11,8 +11,11 @@ import { classHighlighter } from '@lezer/highlight'
 import { basicSetup } from 'codemirror'
 import type {} from '../../src/protocol'
 import type { Connection, QueryResult } from '../../src/types'
-import { errorBox, message, resultTable, type Sort } from './dom'
-import { exportControl, showRowDetail } from './views'
+import { errorBox, h, message, resultTable, type Sort } from './dom'
+// Only the dialects Tidekeeper opens, so the formatter's others stay out of the bundle.
+import { formatDialect, mariadb, mysql, postgresql, sql as ansi, sqlite, transactsql, type DialectOptions } from 'sql-formatter'
+import { remember, saveQuery, showLibrary } from './library'
+import { copyControl, exportControl, showRowDetail } from './views'
 import { statementAt } from './statements'
 
 /** The panel's views ask the SQL view to switch database or run a statement. */
@@ -54,8 +57,10 @@ const exporter = exportControl(() =>
       }
     : null
 )
-$('csv').replaceWith(exporter)
+const copier = copyControl(() => (last?.columns.length ? sorted(last, sort) : null))
+$('csv').replaceWith(exporter, copier)
 exporter.hidden = true
+copier.hidden = true
 const results = $<HTMLDivElement>('results')
 
 let connections: Connection[] = []
@@ -158,11 +163,13 @@ async function runText(conn: Connection, text: string): Promise<void> {
     lastRun = { id: conn.id, sql: text }
     sort = null
     render(last)
+    void remember({ sql: text, connectionId: conn.id, connectionName: conn.name, at: Date.now(), ms: last.ms, rows: last.columns.length ? last.rows.length : last.rowCount, ok: true })
   } catch (error) {
     last = null
     lastRun = null
     results.replaceChildren(errorBox(message(error)))
     setStatus('Failed', 'danger')
+    void remember({ sql: text, connectionId: conn.id, connectionName: conn.name, at: Date.now(), ms: 0, rows: 0, ok: false })
   } finally {
     running = false
     runButton.disabled = !current()
@@ -190,6 +197,7 @@ function sorted(result: QueryResult, by: Sort | null): QueryResult {
 
 function render(result: QueryResult): void {
   exporter.hidden = !result.columns.length || !orca.files
+  copier.hidden = !result.columns.length
   if (!result.columns.length) {
     results.replaceChildren()
     setStatus(`${result.command || 'Done'} · ${result.rowCount} row${result.rowCount === 1 ? '' : 's'} affected · ${result.ms} ms`, 'success')
@@ -247,7 +255,13 @@ const view = new EditorView({
   parent: $('editor'),
   doc: doc.value,
   extensions: [
-    Prec.highest(keymap.of([{ key: 'Mod-Enter', run: () => (void run(), true) }])),
+    Prec.highest(
+      keymap.of([
+        { key: 'Mod-Enter', run: () => (void run(), true) },
+        { key: 'Shift-Alt-f', run: () => formatEditor() },
+        { key: 'Mod-Shift-z', run: () => (document.body.classList.toggle('zen'), true) }
+      ])
+    ),
     basicSetup,
     language.of(sql({ dialect: PostgreSQL })),
     syntaxHighlighting(classHighlighter),
@@ -286,6 +300,89 @@ split.addEventListener('pointerdown', (down) => {
   split.addEventListener('pointermove', move)
   split.addEventListener('pointerup', () => split.removeEventListener('pointermove', move), { once: true })
 })
+
+// ---- Format, saved queries, history, zen ------------------------------------------------------
+
+const FORMATTER: Partial<Record<Connection['kind'], DialectOptions>> = {
+  postgres: postgresql,
+  cockroach: postgresql,
+  mysql,
+  mariadb,
+  mssql: transactsql,
+  sqlite
+}
+
+/** Formats the selection, or the whole text when nothing is selected. */
+function formatEditor(): boolean {
+  const sel = view.state.selection.main
+  const from = sel.empty ? 0 : sel.from
+  const to = sel.empty ? view.state.doc.length : sel.to
+  try {
+    const pretty = formatDialect(view.state.sliceDoc(from, to), { dialect: FORMATTER[current()?.kind ?? 'postgres'] ?? ansi, keywordCase: 'upper', tabWidth: 2 })
+    view.dispatch({ changes: { from, to, insert: pretty } })
+  } catch (error) {
+    setStatus(`Could not format: ${message(error)}`, 'danger')
+  }
+  return true
+}
+
+/** Puts SQL from the library at the end of the editor and selects it, ready for Ctrl+Enter. */
+function insertSql(text: string): void {
+  const sep = view.state.doc.length && !view.state.doc.toString().endsWith('\n\n') ? '\n\n' : ''
+  view.dispatch({ changes: { from: view.state.doc.length, insert: `${sep}${text}` } })
+  const end = view.state.doc.length
+  view.dispatch({ selection: EditorSelection.range(end - text.length, end), scrollIntoView: true })
+  view.focus()
+}
+
+const saveName = h('input', { class: 'compact save-name', placeholder: 'Name this query', hidden: true })
+const saveButton = h('button', { title: 'Save the statement under the cursor, or the selection' }, 'Save')
+saveButton.addEventListener('click', () => {
+  if (saveName.hidden) {
+    saveName.hidden = false
+    saveName.focus()
+    return
+  }
+  void commitSave()
+})
+saveName.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') void commitSave()
+  if (e.key === 'Escape') saveName.hidden = true
+})
+async function commitSave(): Promise<void> {
+  const name = saveName.value.trim()
+  const sel = view.state.selection.main
+  const span = sel.empty ? statementAt(view.state.doc.toString(), sel.head) : { from: sel.from, to: sel.to }
+  const text = span ? view.state.sliceDoc(span.from, span.to).trim() : ''
+  if (!name || !text) {
+    setStatus(text ? 'Give the query a name.' : 'Put the cursor in a statement to save it.', 'danger')
+    return
+  }
+  await saveQuery(name, text, current()?.id)
+  saveName.value = ''
+  saveName.hidden = true
+  setStatus(`Saved "${name}".`, 'success')
+}
+
+const tools = h(
+  'span',
+  { class: 'tools-inline' },
+  h('button', { title: 'Format SQL (Shift+Alt+F)', onclick: formatEditor }, 'Format'),
+  saveButton,
+  saveName,
+  h('button', { title: 'Saved queries and history', onclick: () => void showLibrary(insertSql) }, 'Saved'),
+  h('button', { title: 'Queries you ran', onclick: () => void showLibrary(insertSql, 'history') }, 'History'),
+  h(
+    'button',
+    {
+      class: 'icon',
+      title: 'Zen: only the editor (Ctrl+Shift+Z toggles)',
+      onclick: () => document.body.classList.toggle('zen')
+    },
+    '⤢'
+  )
+)
+runButton.after(tools)
 
 // The panel's other views pick the database, or hand over a statement to run here.
 window.addEventListener('tk:select', (e) => {
