@@ -73,6 +73,12 @@ async function connectionChanged(remember: boolean): Promise<void> {
   const conn = current()
   runButton.disabled = !conn
   picker.title = conn?.detail ?? ''
+  // The worker refuses writes on a read-only connection anyway; say so before the run.
+  writeBox.disabled = Boolean(conn?.readOnly)
+  if (conn?.readOnly) writeBox.checked = false
+  writeBox.parentElement!.title = conn?.readOnly
+    ? `${conn.name} is in read-only mode`
+    : 'Off: statements run read-only and writes are refused'
   if (remember && conn) await orca.storage.set(LAST_CONNECTION, conn.id)
   const config: SQLConfig = { dialect: conn?.kind === 'sqlite' ? SQLite : PostgreSQL, upperCaseKeywords: false }
   view.dispatch({ effects: language.reconfigure(sql(config)) })
