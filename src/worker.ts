@@ -26,7 +26,9 @@ async function focusedWorkspace(orca: OrcaWorkerApi): Promise<{ name: string; pa
     workspaces.find((w) => w.branch === ctx.branch && w.name === ctx.displayName)
   if (!match || (match.hostId && match.hostId !== 'local')) return null
   if (/^(\\\\|\/\/)wsl/i.test(match.path)) return null
-  return { name: match.name, path: match.path }
+  // A main checkout is named after its branch; the project name says more.
+  const name = match.project && match.project !== match.name ? `${match.project} · ${match.name}` : match.name
+  return { name, path: match.path }
 }
 
 async function urlFor(orca: OrcaWorkerApi, id: string): Promise<string> {
