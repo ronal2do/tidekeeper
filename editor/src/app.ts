@@ -1,0 +1,477 @@
+// The Tidekeeper panel around the SQL view: tabs, the Connections view (list and the
+// Beekeeper-style form) and the Tables view (filter, preview page by page). The SQL view lives
+// in main.ts; the two talk through `tk:*` window events.
+import { emptyForm } from '../../src/form-defaults'
+import type { Connection, ConnectionForm, QueryResult, TableRef, Tone } from '../../src/types'
+import { appendRows, errorBox, h, message, resultTable } from './dom'
+import type { ConnectionEvent } from './main'
+
+type View = 'connections' | 'tables' | 'sql'
+type Listing = { saved: Connection[]; detected: Connection[]; workspace: { name: string; path: string } | null }
+
+const PAGE = 100
+const LAST_VIEW = 'panel.view'
+
+const COLORS: { value: Tone | 'none'; label: string }[] = [
+  { value: 'none', label: 'None' },
+  { value: 'accent', label: 'Blue' },
+  { value: 'success', label: 'Green' },
+  { value: 'warning', label: 'Yellow' },
+  { value: 'danger', label: 'Red (production)' }
+]
+const TYPES = [
+  { value: 'postgres', label: 'Postgres' },
+  { value: 'sqlite', label: 'SQLite' },
+  { value: 'mysql', label: 'MySQL (coming)', disabled: true },
+  { value: 'mariadb', label: 'MariaDB (coming)', disabled: true },
+  { value: 'cockroach', label: 'CockroachDB (coming)', disabled: true },
+  { value: 'sqlserver', label: 'SQL Server (coming)', disabled: true }
+]
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement
+
+let listing: Listing | null = null
+let currentId: string | null = null
+let tables: TableRef[] | null = null
+let tablesError: string | null = null
+let filter = ''
+
+const all = () => (listing ? [...listing.detected, ...listing.saved] : [])
+const current = () => all().find((c) => c.id === currentId)
+
+// ---- Tabs -------------------------------------------------------------------------------------
+
+function show(view: View): void {
+  for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs button'))) {
+    tab.setAttribute('aria-selected', String(tab.dataset.view === view))
+  }
+  for (const section of Array.from(document.querySelectorAll<HTMLElement>('.view'))) {
+    section.classList.toggle('active', section.id === `view-${view}`)
+  }
+  void orca.storage.set(LAST_VIEW, view)
+}
+
+function select(conn: Connection): void {
+  window.dispatchEvent(new CustomEvent('tk:select', { detail: { id: conn.id } }))
+  currentId = conn.id
+  void loadTables()
+  show('tables')
+}
+
+// ---- Connections ------------------------------------------------------------------------------
+
+async function loadListing(): Promise<void> {
+  try {
+    listing = await orca.plugin.request('conn.list')
+    renderConnections()
+  } catch (error) {
+    $('view-connections').replaceChildren(errorBox(message(error)))
+  }
+}
+
+function badge(text: string, tone: Tone | 'none' = 'none'): HTMLElement {
+  return h('span', { class: `badge tone-${tone}` }, text)
+}
+
+function connectionRow(conn: Connection): HTMLElement {
+  const actions =
+    conn.source === 'saved'
+      ? h(
+          'span',
+          { class: 'row-actions' },
+          h('button', { class: 'icon', title: 'Edit', onclick: (e: Event) => (e.stopPropagation(), void editConnection(conn.id)) }, '✎'),
+          h('button', { class: 'icon danger', title: 'Remove', onclick: (e: Event) => (e.stopPropagation(), confirmRemove(e.currentTarget as HTMLButtonElement, conn)) }, '✕')
+        )
+      : null
+  return h(
+    'button',
+    {
+      class: `conn${conn.id === currentId ? ' current' : ''}`,
+      disabled: Boolean(conn.unsupported),
+      title: conn.unsupported ?? conn.detail,
+      onclick: () => select(conn)
+    },
+    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
+    h(
+      'span',
+      { class: 'conn-text' },
+      h('span', { class: 'conn-name' }, conn.name),
+      h('span', { class: 'conn-detail' }, [conn.readOnly ? 'read-only' : '', conn.detail, conn.unsupported ?? ''].filter(Boolean).join(' · '))
+    ),
+    badge(conn.kind, conn.color ?? 'none'),
+    actions
+  )
+}
+
+/** Removing takes two presses: the first arms the button. */
+function confirmRemove(button: HTMLButtonElement, conn: Connection): void {
+  if (button.dataset.armed) {
+    void orca.plugin.request('conn.remove', { id: conn.id }).then(() => {
+      if (currentId === conn.id) currentId = null
+      return loadListing()
+    })
+    return
+  }
+  button.dataset.armed = '1'
+  button.textContent = 'Remove?'
+  setTimeout(() => {
+    delete button.dataset.armed
+    button.textContent = '✕'
+  }, 3000)
+}
+
+function renderConnections(): void {
+  if (!listing) return
+  const l = listing
+  $('view-connections').replaceChildren(
+    h(
+      'div',
+      { class: 'pad stack' },
+      h(
+        'div',
+        { class: 'section' },
+        h('div', { class: 'section-title' }, l.workspace ? `In ${l.workspace.name}` : 'This workspace'),
+        l.detected.length
+          ? h('div', { class: 'list' }, ...l.detected.map(connectionRow))
+          : h('p', { class: 'muted' }, l.workspace ? 'No DATABASE_URL or SQLite file here yet.' : 'Focus a workspace on this machine to find its databases.')
+      ),
+      h(
+        'div',
+        { class: 'section' },
+        h('div', { class: 'section-title' }, 'Saved'),
+        l.saved.length ? h('div', { class: 'list' }, ...l.saved.map(connectionRow)) : h('p', { class: 'muted' }, 'Nothing saved yet.')
+      ),
+      h('button', { class: 'primary wide', onclick: () => openForm({ form: emptyForm(), hasPassword: false }) }, '+ New connection')
+    )
+  )
+}
+
+// ---- Connection form --------------------------------------------------------------------------
+
+type Editing = { id?: string; form: ConnectionForm; hasPassword: boolean }
+
+async function editConnection(id: string): Promise<void> {
+  try {
+    const { form, hasPassword } = await orca.plugin.request('conn.get', { id })
+    openForm({ id, form, hasPassword })
+  } catch (error) {
+    $('view-connections').prepend(errorBox(message(error)))
+  }
+}
+
+function field(label: string, control: HTMLElement, hint?: string): HTMLElement {
+  return h('label', { class: 'field' }, h('span', { class: 'field-label' }, label), control, hint ? h('span', { class: 'hint-text' }, hint) : null)
+}
+
+function openForm(editing: Editing): void {
+  const f = { ...editing.form }
+  const note = h('p', { class: 'note' })
+  const keep = editing.hasPassword ? 'Saved; leave blank to keep it' : ''
+  let busy = false
+
+  const input = (key: keyof ConnectionForm, attrs: Record<string, unknown> = {}) =>
+    h('input', {
+      value: String(f[key] ?? ''),
+      oninput: (e: Event) => {
+        ;(f as Record<string, unknown>)[key] = (e.target as HTMLInputElement).value
+        note.textContent = ''
+      },
+      ...attrs
+    })
+  const check = (key: keyof ConnectionForm, label: string, hint?: string) =>
+    h(
+      'label',
+      { class: 'check' },
+      h('input', {
+        type: 'checkbox',
+        checked: Boolean(f[key]),
+        onchange: (e: Event) => {
+          ;(f as Record<string, unknown>)[key] = (e.target as HTMLInputElement).checked
+          draw()
+        }
+      }),
+      h('span', {}, label, hint ? h('span', { class: 'hint-text' }, hint) : null)
+    )
+  const choice = (key: keyof ConnectionForm, options: { value: string; label: string; disabled?: boolean }[]) => {
+    const el = h('select', {
+      onchange: (e: Event) => {
+        ;(f as Record<string, unknown>)[key] = (e.target as HTMLSelectElement).value
+        draw()
+      }
+    })
+    for (const o of options) {
+      const opt = new Option(o.label, o.value, false, f[key] === o.value)
+      opt.disabled = Boolean(o.disabled)
+      el.append(opt)
+    }
+    return el
+  }
+
+  const setNote = (ok: boolean, text: string) => {
+    note.textContent = text
+    note.dataset.tone = ok ? 'success' : 'danger'
+  }
+
+  async function importUrl(url: string): Promise<void> {
+    if (!url.trim()) return
+    try {
+      Object.assign(f, (await orca.plugin.request('conn.parseUrl', { url })).form)
+      draw()
+      setNote(true, 'Filled in from the URL.')
+    } catch (error) {
+      setNote(false, message(error))
+    }
+  }
+
+  async function act(kind: 'test' | 'save'): Promise<void> {
+    if (busy) return
+    busy = true
+    setNote(true, kind === 'test' ? 'Connecting…' : 'Saving…')
+    note.dataset.tone = 'muted'
+    const input = editing.id ? { id: editing.id, form: f } : { form: f }
+    try {
+      if (kind === 'test') {
+        const answer = await orca.plugin.request('conn.testForm', input)
+        setNote(answer.ok, answer.ok ? `Connected: ${answer.message} · ${answer.ms} ms` : answer.message)
+      } else {
+        const conn = await orca.plugin.request('conn.save', input)
+        await loadListing()
+        select(conn)
+      }
+    } catch (error) {
+      setNote(false, message(error))
+    } finally {
+      busy = false
+    }
+  }
+
+  function draw(): void {
+    const urlBox = h('input', { type: 'password', placeholder: 'postgresql://user:pass@host/db?sslmode=require' })
+    const postgres =
+      f.kind === 'postgres'
+        ? h(
+            'div',
+            { class: 'stack' },
+            field(
+              'Import from URL',
+              h(
+                'div',
+                { class: 'inline' },
+                urlBox,
+                h('button', { onclick: () => void importUrl(urlBox.value) }, 'Import')
+              )
+            ),
+            h(
+              'div',
+              { class: 'segmented', role: 'radiogroup', 'aria-label': 'Connection mode' },
+              ...(['host', 'url'] as const).map((mode) =>
+                h(
+                  'button',
+                  {
+                    role: 'radio',
+                    'aria-checked': String(f.mode === mode),
+                    onclick: () => {
+                      f.mode = mode
+                      draw()
+                    }
+                  },
+                  mode === 'host' ? 'Host and port' : 'URL'
+                )
+              )
+            ),
+            f.mode === 'host'
+              ? h(
+                  'div',
+                  { class: 'stack' },
+                  h('div', { class: 'two' }, field('Host', input('host')), field('Port', input('port', { inputMode: 'numeric' }))),
+                  h('div', { class: 'two' }, field('User', input('user')), field('Password', input('password', { type: 'password', placeholder: keep }))),
+                  field('Default database', input('database', { placeholder: 'postgres' })),
+                  h(
+                    'details',
+                    { class: 'box', open: f.ssl },
+                    h('summary', {}, 'SSL', h('span', { class: 'muted' }, f.ssl ? (f.rejectUnauthorized ? ' · on, verifying' : ' · on, trusting any certificate') : ' · off')),
+                    h(
+                      'div',
+                      { class: 'stack' },
+                      check('ssl', 'Enable SSL'),
+                      f.ssl ? check('rejectUnauthorized', 'Reject unauthorized', 'Refuse a certificate no trusted CA signed. Turn off only for self-signed servers you trust.') : null,
+                      f.ssl ? field('CA certificate (optional)', input('ca', { placeholder: 'C:\\certs\\ca.pem' })) : null
+                    )
+                  )
+                )
+              : field('URL', input('url', { type: 'password', placeholder: keep || 'postgres://user:pass@host:5432/db' }))
+          )
+        : field('Database file', input('file', { placeholder: 'C:\\path\\app.db' }))
+
+    $('view-connections').replaceChildren(
+      h(
+        'div',
+        { class: 'pad stack' },
+        h(
+          'div',
+          { class: 'form-head' },
+          h('button', { class: 'icon', title: 'Back', onclick: () => renderConnections() }, '←'),
+          h('h3', {}, editing.id ? 'Edit connection' : 'New connection')
+        ),
+        field('Connection type', choice('kind', TYPES)),
+        postgres,
+        check('readOnly', 'Read-only mode', 'Tidekeeper refuses writes on this connection, whatever Allow writes says.'),
+        h('div', { class: 'two' }, field('Connection name', input('name', { placeholder: 'Staging' })), field('Color', choice('color', COLORS))),
+        note,
+        h(
+          'div',
+          { class: 'actions' },
+          h('span', { class: 'muted small' }, "Kept in Orca's encrypted secrets."),
+          h('button', { onclick: () => void act('test') }, 'Test'),
+          h('button', { class: 'primary', onclick: () => void act('save') }, 'Save')
+        )
+      )
+    )
+  }
+
+  show('connections')
+  draw()
+}
+
+// ---- Tables -----------------------------------------------------------------------------------
+
+async function loadTables(): Promise<void> {
+  const conn = current()
+  tables = null
+  tablesError = null
+  renderTables()
+  if (!conn || conn.unsupported) return
+  try {
+    const answer = await orca.plugin.request('schema.tables', { id: conn.id })
+    if (current()?.id !== conn.id) return
+    tables = answer.tables
+  } catch (error) {
+    tables = []
+    tablesError = message(error)
+  }
+  renderTables()
+}
+
+const qualified = (t: TableRef) => (t.schema === 'public' || t.schema === 'main' ? t.name : `${t.schema}.${t.name}`)
+const quote = (name: string) => `"${name.replace(/"/g, '""')}"`
+
+function renderTables(): void {
+  const conn = current()
+  const root = $('view-tables')
+  if (!conn) {
+    root.replaceChildren(h('div', { class: 'pad' }, h('p', { class: 'muted' }, 'Pick a database under Connections.')))
+    return
+  }
+  const header = h(
+    'div',
+    { class: 'pad conn-head' },
+    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
+    h('strong', { class: 'grow' }, conn.name),
+    conn.readOnly ? badge('read-only') : null,
+    badge(conn.kind, conn.color ?? 'none')
+  )
+  if (!tables) {
+    root.replaceChildren(header, h('p', { class: 'pad muted' }, 'Reading tables…'))
+    return
+  }
+  const search = h('input', {
+    type: 'search',
+    placeholder: `Filter ${tables.length} tables`,
+    value: filter,
+    oninput: (e: Event) => {
+      filter = (e.target as HTMLInputElement).value
+      drawList()
+    }
+  })
+  const list = h('div', { class: 'list tables-list' })
+  const preview = h('div', { class: 'preview' })
+  const drawList = () => {
+    const f = filter.toLowerCase()
+    const visible = (tables ?? []).filter((t) => qualified(t).toLowerCase().includes(f))
+    list.replaceChildren(
+      ...(visible.length
+        ? visible.map((t) =>
+            h(
+              'div',
+              { class: 'table-row' },
+              h('button', { class: 'table-name', title: 'Preview rows', onclick: () => void openPreview(t, preview, list) }, h('span', { class: 'kind' }, t.kind === 'view' ? '◫' : '▦'), qualified(t)),
+              h(
+                'button',
+                {
+                  class: 'icon',
+                  title: 'Query in SQL',
+                  onclick: () => {
+                    show('sql')
+                    window.dispatchEvent(new CustomEvent('tk:run', { detail: { sql: `SELECT * FROM ${t.schema === 'public' || t.schema === 'main' ? quote(t.name) : `${quote(t.schema)}.${quote(t.name)}`} LIMIT 100;` } }))
+                  }
+                },
+                'Query'
+              )
+            )
+          )
+        : [h('p', { class: 'muted pad' }, tables?.length ? 'No table matches.' : 'No tables.')])
+    )
+  }
+  drawList()
+  root.replaceChildren(header, ...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x' }, search), list, preview)
+}
+
+async function openPreview(t: TableRef, preview: HTMLElement, list: HTMLElement): Promise<void> {
+  const conn = current()
+  if (!conn) return
+  for (const row of Array.from(list.querySelectorAll('.table-row'))) row.classList.toggle('current', row.textContent?.endsWith(qualified(t)) ?? false)
+  preview.replaceChildren(h('p', { class: 'muted pad' }, `Reading ${qualified(t)}…`))
+  let table: HTMLTableElement | null = null
+  let loaded = 0
+  const status = h('span', { class: 'muted small' })
+  const more = h('button', { class: 'wide' }, 'Load more')
+
+  async function page(): Promise<void> {
+    more.disabled = true
+    try {
+      const result: QueryResult = await orca.plugin.request('table.preview', { id: conn!.id, schema: t.schema, table: t.name, limit: PAGE, offset: loaded })
+      if (!table) {
+        table = resultTable(result)
+        preview.replaceChildren(h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), status), h('div', { class: 'grid' }, table), more)
+      } else appendRows(table, result.rows, loaded)
+      loaded += result.rows.length
+      status.textContent = `${loaded}${result.truncated ? '+' : ''} rows · ${result.ms} ms`
+      more.hidden = !result.truncated
+    } catch (error) {
+      preview.replaceChildren(errorBox(message(error)))
+    } finally {
+      more.disabled = false
+    }
+  }
+  more.addEventListener('click', () => void page())
+  await page()
+}
+
+// ---- Start ------------------------------------------------------------------------------------
+
+export function startApp(): void {
+  for (const tab of Array.from(document.querySelectorAll<HTMLButtonElement>('.tabs button'))) {
+    tab.addEventListener('click', () => show(tab.dataset.view as View))
+  }
+  // The SQL view's picker is the one source of the current database.
+  window.addEventListener('tk:connection', (e) => {
+    const { id } = (e as ConnectionEvent).detail
+    if (id === currentId) return
+    currentId = id
+    void loadTables()
+    renderConnections()
+  })
+  const reload = () =>
+    void loadListing().then(() => {
+      if (currentId && !current()) {
+        currentId = null
+        renderTables()
+      }
+    })
+  orca.on('workspace.changed', reload)
+  orca.plugin.on('conn.changed', reload)
+  currentId = (document.getElementById('conn') as HTMLSelectElement).value || null
+  void loadListing()
+  void loadTables()
+  void orca.storage.get(LAST_VIEW).then((v) => show(v === 'tables' || v === 'sql' ? v : 'connections'))
+}

@@ -1,6 +1,7 @@
-// The SQL editor tab: CodeMirror over the open .sql file, a connection picker, and a results
-// grid. Statements run in the plugin's worker; this frame has no network of its own.
-// Bundled with CodeMirror into editor/dist/editor.js by `npm run editor`.
+// The SQL editor: CodeMirror, a connection picker and a results grid. In a .sql tab it edits
+// the file; in the Tidekeeper panel it is the SQL view beside Connections and Tables (app.ts),
+// which talk to it through window events. Statements run in the plugin's worker; this frame
+// has no network of its own. Bundled with CodeMirror into editor/dist/editor.js.
 import { autocompletion } from '@codemirror/autocomplete'
 import { PostgreSQL, SQLite, sql, type SQLConfig } from '@codemirror/lang-sql'
 import { syntaxHighlighting } from '@codemirror/language'
@@ -10,7 +11,16 @@ import { classHighlighter } from '@lezer/highlight'
 import { basicSetup } from 'codemirror'
 import type {} from '../../src/protocol'
 import type { Connection, QueryResult } from '../../src/types'
+import { errorBox, message, resultTable } from './dom'
 import { statementAt } from './statements'
+
+/** The panel's views ask the SQL view to switch database or run a statement. */
+export type SelectEvent = CustomEvent<{ id: string }>
+export type RunEvent = CustomEvent<{ sql: string }>
+/** The SQL view tells the other views which database it is on. */
+export type ConnectionEvent = CustomEvent<{ id: string | null }>
+
+const isPanel = document.body.classList.contains('panel')
 
 const LIMIT = 200
 const LAST_CONNECTION = 'editor.connection'
@@ -32,10 +42,6 @@ const language = new Compartment()
 
 function current(): Connection | undefined {
   return connections.find((c) => c.id === picker.value)
-}
-
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
 }
 
 // ---- Connections ------------------------------------------------------------------------------
@@ -61,7 +67,7 @@ async function loadConnections(): Promise<void> {
   group(list.workspace ? `In ${list.workspace.name}` : 'This workspace', list.detected)
   group('Saved', list.saved)
   if (!connections.some((c) => !c.unsupported)) {
-    picker.append(new Option('No database: add one in the Tidekeeper panel', ''))
+    picker.append(new Option(isPanel ? 'No database: add one under Connections' : 'No database: add one in the Tidekeeper panel', ''))
   }
   const usable = connections.filter((c) => !c.unsupported)
   picker.value = usable.find((c) => c.id === keep)?.id ?? usable[0]?.id ?? ''
@@ -80,6 +86,7 @@ async function connectionChanged(remember: boolean): Promise<void> {
     ? `${conn.name} is in read-only mode`
     : 'Off: statements run read-only and writes are refused'
   if (remember && conn) await orca.storage.set(LAST_CONNECTION, conn.id)
+  window.dispatchEvent(new CustomEvent('tk:connection', { detail: { id: conn?.id ?? null } }))
   const config: SQLConfig = { dialect: conn?.kind === 'sqlite' ? SQLite : PostgreSQL, upperCaseKeywords: false }
   view.dispatch({ effects: language.reconfigure(sql(config)) })
   if (!conn) return
@@ -109,6 +116,11 @@ async function run(): Promise<boolean> {
   }
   // Show what runs, as most SQL clients do.
   if (sel.empty) view.dispatch({ selection: EditorSelection.range(span.from, span.to) })
+  await runText(conn, text)
+  return true
+}
+
+async function runText(conn: Connection, text: string): Promise<void> {
   running = true
   runButton.disabled = true
   setStatus(`Running on ${conn.name}…`, 'muted')
@@ -128,19 +140,11 @@ async function run(): Promise<boolean> {
     running = false
     runButton.disabled = !current()
   }
-  return true
 }
 
 function setStatus(text: string, tone: 'muted' | 'danger' | 'success'): void {
   status.textContent = text
   status.dataset.tone = tone
-}
-
-function errorBox(text: string): HTMLElement {
-  const box = document.createElement('div')
-  box.className = 'error'
-  box.textContent = text
-  return box
 }
 
 function render(result: QueryResult): void {
@@ -153,28 +157,7 @@ function render(result: QueryResult): void {
   const more = result.truncated ? ` (first ${result.rows.length}; add a LIMIT to see others)` : ''
   setStatus(`${result.rows.length} row${result.rows.length === 1 ? '' : 's'}${more} · ${result.ms} ms`, 'success')
 
-  const table = document.createElement('table')
-  const head = table.createTHead().insertRow()
-  head.append(Object.assign(document.createElement('th'), { textContent: '#', className: 'n' }))
-  for (const name of result.columns) head.append(Object.assign(document.createElement('th'), { textContent: name }))
-  const body = table.createTBody()
-  result.rows.forEach((row, i) => {
-    const tr = body.insertRow()
-    tr.insertCell().append(String(i + 1))
-    tr.cells[0].className = 'n'
-    for (const value of row) {
-      const td = tr.insertCell()
-      if (value === null) {
-        td.textContent = 'NULL'
-        td.className = 'null'
-      } else {
-        td.textContent = String(value)
-        if (typeof value === 'number') td.className = 'num'
-        if (typeof value === 'string' && value.length > 60) td.title = value
-      }
-    }
-  })
-  results.replaceChildren(table)
+  results.replaceChildren(resultTable(result))
 }
 
 function csv(result: QueryResult): string {
@@ -261,12 +244,29 @@ orca.plugin.on('conn.changed', () => void loadConnections().catch(() => {}))
 const split = $('split')
 split.addEventListener('pointerdown', (down) => {
   split.setPointerCapture(down.pointerId)
+  const area = split.parentElement!.getBoundingClientRect()
   const move = (e: PointerEvent) => {
-    const pct = Math.min(85, Math.max(15, (e.clientY / window.innerHeight) * 100))
+    const pct = Math.min(85, Math.max(15, ((e.clientY - area.top) / area.height) * 100))
     document.body.style.setProperty('--editor-height', `${pct}%`)
   }
   split.addEventListener('pointermove', move)
   split.addEventListener('pointerup', () => split.removeEventListener('pointermove', move), { once: true })
+})
+
+// The panel's other views pick the database, or hand over a statement to run here.
+window.addEventListener('tk:select', (e) => {
+  const { id } = (e as SelectEvent).detail
+  if (picker.value === id) return
+  picker.value = id
+  void connectionChanged(true)
+})
+window.addEventListener('tk:run', (e) => {
+  const conn = current()
+  const text = (e as RunEvent).detail.sql
+  view.dispatch({ changes: { from: view.state.doc.length, insert: `${view.state.doc.length ? '\n\n' : ''}${text}` } })
+  const end = view.state.doc.length
+  view.dispatch({ selection: EditorSelection.range(end - text.length, end), scrollIntoView: true })
+  if (conn) void runText(conn, text)
 })
 
 try {
@@ -274,4 +274,7 @@ try {
 } catch (error) {
   setStatus(message(error), 'danger')
 }
-view.focus()
+if (isPanel) {
+  const { startApp } = await import('./app')
+  startApp()
+} else view.focus()

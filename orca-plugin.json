@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "tidekeeper",
   "name": "Tidekeeper",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Browse and query the databases your workspaces use: Postgres and SQLite, found from each worktree's .env.",
   "engines": {
     "orca": ">=1.4.291"
@@ -16,13 +16,6 @@
         "id": "tidekeeper",
         "title": "Tidekeeper",
         "icon": "database",
-        "entry": "src/panel.tsx",
-        "ui": "components"
-      },
-      {
-        "id": "sql",
-        "title": "Tidekeeper SQL",
-        "icon": "code",
         "entry": "editor/panel.html",
         "ui": "html",
         "whenHidden": "keep"

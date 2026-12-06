@@ -12,17 +12,19 @@ Tidekeeper runs its own Node worker (that's what talks to your databases), so Or
 
 ## What it does
 
+One sidebar panel with three tabs: **Connections**, **Tables** and **SQL**.
+
 - **Finds your databases.** For the focused workspace it reads `.env`, `.env.local`, `.env.development` and `.env.development.local` for URL-valued keys (`DATABASE_URL`, `POSTGRES_URL`, `*_DSN`, ...), and looks for SQLite files in the root, `prisma/`, `db/`, `data/` and `database/`. Switch worktrees and the list follows.
 - **Saved connections, Beekeeper style.** Host and port or URL, *Import from URL*, SSL with *Reject unauthorized* and an optional CA certificate, a colour label (red for production), *Test* before saving, and editing without retyping the password. Where a connection points, password included, lives in Orca's encrypted secrets; the panels never see a password.
 - **Read-only by default.** Postgres statements run inside `BEGIN READ ONLY` and SQLite files open read-only; turn on *Allow writes* to change data. A connection in *Read-only mode* refuses writes whatever that switch says.
-- **SQL with highlighting.** The *Tidekeeper SQL* panel and every `.sql` file open in a CodeMirror editor with table and column autocomplete for the picked database. Ctrl+Enter runs the statement under the cursor (or the selection) into a results grid; *Export CSV* saves it. In a `.sql` tab, switch to *Source* for Orca's own editor; *New SQL query (Tidekeeper)* in the + menu starts one.
-- **Big tables stay cheap.** Postgres reads go through a cursor that fetches one page at a time; scroll a table preview to load the next.
+- **Tables.** Filter the tables of the picked database, preview one page by page, or send `SELECT * … LIMIT 100` to the SQL tab with *Query*.
+- **SQL with highlighting.** The SQL tab and every `.sql` file open in a CodeMirror editor with table and column autocomplete for the picked database. Ctrl+Enter runs the statement under the cursor (or the selection) into a results grid; *Export CSV* saves it. In a `.sql` tab, switch to *Source* for Orca's own editor; *New SQL query (Tidekeeper)* in the + menu starts one.
+- **Big tables stay cheap.** Postgres reads go through a cursor that fetches one page at a time; *Load more* under a table preview fetches the next.
 
 Supported today: **Postgres** (bundled [`pg`](https://node-postgres.com)) and **SQLite** (Node's built-in `node:sqlite`). MySQL URLs are detected and marked as not yet supported.
 
 ## Roadmap
 
-- One panel with Connections, Tables and SQL tabs, instead of two
 - SSH tunnel and bastion host
 - More databases: CockroachDB, MySQL and MariaDB, SQL Server
 
@@ -30,13 +32,13 @@ Supported today: **Postgres** (bundled [`pg`](https://node-postgres.com)) and **
 
 | File | What it does |
 | --- | --- |
-| `src/panel.tsx` | The *Tidekeeper* sidebar panel: connections, the connection form, tables (Orca components, no build step) |
 | `src/worker.ts` | The worker: answers the panels, keeps saved connections |
 | `src/discover.ts` | `.env` parsing and SQLite file discovery |
 | `src/forms.ts`, `src/form-defaults.ts` | The connection form ↔ what the worker connects to |
 | `src/drivers.ts` | Runs statements on Postgres and SQLite |
 | `src/protocol.ts`, `src/types.ts` | The panel ↔ worker contract |
-| `editor/` | The SQL editor, used by `.sql` tabs (`index.html`) and the *Tidekeeper SQL* panel (`panel.html`); `src/` is bundled with CodeMirror into `dist/editor.js` |
+| `editor/panel.html`, `editor/src/app.ts` | The Tidekeeper panel: tabs, Connections (list and form) and Tables |
+| `editor/index.html`, `editor/src/main.ts` | The SQL editor: the panel's SQL tab and every `.sql` tab; bundled with CodeMirror into `dist/editor.js` |
 | `vendor/drivers.mjs` | `pg`, bundled: Orca loads plugins without `node_modules` |
 
 ## Develop
@@ -45,8 +47,7 @@ Supported today: **Postgres** (bundled [`pg`](https://node-postgres.com)) and **
 npm install              # dev tools only: esbuild, typescript, CodeMirror and pg for the bundles
 npm run build            # rebuild vendor/drivers.mjs and editor/dist/editor.js
 npx tsc -p .             # type-check
-orca plugin test .       # panel, worker and editor tests (the worker tests use a real SQLite file)
-orca plugin check .      # renders the panel per scenario in src/panel.check.ts
+orca plugin test .       # worker and editor tests (the worker tests use a real SQLite file)
 orca plugin dev watch .  # loads this folder into Orca; asks you to approve its access first
 ```
 
