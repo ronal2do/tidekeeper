@@ -391,6 +391,8 @@ window.addEventListener('tk:select', (e) => {
   picker.value = id
   void connectionChanged(true)
 })
+// A saved query picked from search: put it in the editor without running it.
+window.addEventListener('tk:insert', (e) => insertSql((e as RunEvent).detail.sql))
 window.addEventListener('tk:run', (e) => {
   const conn = current()
   const text = (e as RunEvent).detail.sql

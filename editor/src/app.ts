@@ -6,6 +6,8 @@ import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, 
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
 import { showErd } from './erd'
+import { savedQueries } from './library'
+import { showSearch, type SearchItem } from './search'
 import { structureEditor, tableCreator, type SchemaContext } from './schema-editor'
 import { closeRowDetail, copyControl, exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
@@ -16,6 +18,9 @@ type Listing = { saved: Connection[]; detected: Connection[]; workspace: { name:
 
 const PAGE = 100
 const LAST_PANE = 'panel.pane'
+/** The connection and table open when the panel last closed, reopened next time. */
+const LAST_OPEN = 'panel.lastOpen'
+let tablesLoading: Promise<void> = Promise.resolve()
 
 const URL_EXAMPLES: Record<ConnectionForm['kind'], string> = {
   postgres: 'postgresql://user:pass@host/db?sslmode=require',
@@ -85,9 +90,10 @@ function select(conn: Connection): void {
   currentId = conn.id
   testNote = null
   filter = ''
-  void loadTables()
+  tablesLoading = loadTables()
   renderHead()
   show('workbench')
+  void orca.storage.set(LAST_OPEN, { conn: conn.id })
 }
 
 function back(): void {
@@ -178,7 +184,8 @@ function renderConnections(): void {
         h('div', { class: 'section-title' }, 'Saved'),
         l.saved.length ? h('div', { class: 'list' }, ...l.saved.map(connectionRow)) : h('p', { class: 'muted' }, 'Nothing saved yet.')
       ),
-      h('button', { class: 'primary wide', onclick: () => openForm({ form: emptyForm(), hasPassword: false }) }, '+ New connection')
+      h('button', { class: 'primary wide', onclick: () => openForm({ form: emptyForm(), hasPassword: false }) }, '+ New connection'),
+      h('button', { class: 'wide', title: 'Search connections, tables and saved queries', onclick: () => showSearch(searchItems) }, 'Search… (Ctrl+K)')
     )
   )
 }
@@ -431,6 +438,7 @@ function renderHead(): void {
     h('span', { class: 'grow conn-text' }, h('strong', { class: 'conn-name' }, conn.name), h('span', { class: 'conn-detail' }, conn.detail)),
     conn.readOnly ? badge('read-only') : null,
     badge(conn.kind, conn.color ?? 'none'),
+    h('button', { class: 'icon', title: 'Search (Ctrl+K)', onclick: () => showSearch(searchItems) }, '⌕'),
     h('button', { class: 'icon', title: 'Test connection', onclick: () => void testCurrent() }, '✓'),
     conn.source === 'saved' ? h('button', { class: 'icon', title: 'Edit connection', onclick: () => void editConnection(conn.id) }, '✎') : null
   ]
@@ -584,6 +592,7 @@ const uneditable = (v: Cell) => typeof v === 'string' && ((v.length >= 401 && v.
 async function preview(t: TableRef, initialWhere = ''): Promise<void> {
   const conn = current()
   if (!conn) return
+  void orca.storage.set(LAST_OPEN, { conn: conn.id, table: qualified(t) })
   for (const row of Array.from(document.querySelectorAll<HTMLElement>('.table-row'))) {
     row.classList.toggle('current', row.dataset.key === qualified(t))
   }
@@ -1152,5 +1161,57 @@ export function startApp(): void {
   orca.on('workspace.changed', reload)
   orca.plugin.on('conn.changed', reload)
   void orca.storage.get(LAST_PANE).then((p) => showPane(p === 'query' ? 'query' : 'tables'))
-  void loadListing()
+  void restore()
+
+  // Ctrl+K (Cmd+K) searches everywhere.
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      showSearch(searchItems)
+    }
+  })
+}
+
+/** Opens the connection and table from last time, when they still exist. */
+async function restore(): Promise<void> {
+  const last = (await orca.storage.get(LAST_OPEN)) as { conn?: string; table?: string } | null
+  await loadListing()
+  const conn = last?.conn ? all().find((c) => c.id === last.conn && !c.unsupported) : undefined
+  if (!conn) return
+  select(conn)
+  await tablesLoading
+  const table = last?.table ? tables?.find((t) => qualified(t) === last.table) : undefined
+  if (table) void preview(table)
+}
+
+async function searchItems(): Promise<SearchItem[]> {
+  const items: SearchItem[] = all()
+    .filter((c) => !c.unsupported)
+    .map((c) => ({ kind: 'connection', label: c.name, detail: c.detail, pick: () => select(c) }))
+  for (const t of tables ?? []) {
+    items.push({
+      kind: 'table',
+      label: qualified(t),
+      detail: `${t.kind} in ${current()?.name ?? ''}`,
+      pick: () => {
+        show('workbench')
+        showPane('tables')
+        void preview(t)
+      }
+    })
+  }
+  for (const q of await savedQueries()) {
+    items.push({
+      kind: 'query',
+      label: q.name,
+      detail: q.sql.replace(/\s+/g, ' ').slice(0, 90),
+      pick: () => {
+        if (!current()) return
+        show('workbench')
+        showPane('query')
+        window.dispatchEvent(new CustomEvent('tk:insert', { detail: { sql: q.sql } }))
+      }
+    })
+  }
+  return items
 }
