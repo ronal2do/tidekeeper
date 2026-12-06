@@ -27,8 +27,20 @@ function pretty(v: Cell): string {
 
 let open: HTMLElement | null = null
 
+export type RowDetailExtras = {
+  /** Per column index: a link shown beside the value, such as a foreign key's referenced row. */
+  links?: Record<number, { label: string; go: () => void }>
+  /** Buttons in the drawer's header, such as Delete row. */
+  actions?: HTMLElement[]
+}
+
+export function closeRowDetail(): void {
+  open?.remove()
+  open = null
+}
+
 /** A drawer over the bottom of the frame with every field of one row. */
-export function showRowDetail(columns: string[], row: Cell[], title: string): void {
+export function showRowDetail(columns: string[], row: Cell[], title: string, extras: RowDetailExtras = {}): void {
   open?.remove()
   const clipped = row.some((v) => typeof v === 'string' && v.endsWith('…') && v.length >= 400)
   const asJson = JSON.stringify(Object.fromEntries(columns.map((c, i) => [c, row[i]])), null, 2)
@@ -41,7 +53,7 @@ export function showRowDetail(columns: string[], row: Cell[], title: string): vo
   const drawer = h(
     'aside',
     { class: 'drawer', role: 'dialog', 'aria-label': title },
-    h('div', { class: 'drawer-head' }, h('strong', { class: 'grow' }, title), copyRow, h('button', { class: 'icon', title: 'Close', onclick: close }, '✕')),
+    h('div', { class: 'drawer-head' }, h('strong', { class: 'grow' }, title), ...(extras.actions ?? []), copyRow, h('button', { class: 'icon', title: 'Close', onclick: close }, '✕')),
     clipped ? h('p', { class: 'muted small pad-x' }, 'Long values are cut at 400 characters here; Export keeps them whole.') : null,
     h(
       'dl',
@@ -50,8 +62,15 @@ export function showRowDetail(columns: string[], row: Cell[], title: string): vo
         const value = row[i]
         const copyOne = h('button', { class: 'icon small', title: 'Copy value' }, 'Copy')
         copyOne.addEventListener('click', () => void copy(value === null ? '' : String(value), copyOne))
+        const link = extras.links?.[i]
         return [
-          h('dt', {}, h('span', { class: 'grow' }, c), copyOne),
+          h(
+            'dt',
+            {},
+            h('span', { class: 'grow' }, c),
+            link ? h('button', { class: 'icon small link', onclick: () => (close(), link.go()) }, link.label) : null,
+            copyOne
+          ),
           h('dd', { class: value === null ? 'null' : typeof value === 'number' ? 'num' : undefined }, h('pre', {}, pretty(value)))
         ]
       })

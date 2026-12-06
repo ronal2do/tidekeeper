@@ -1,6 +1,6 @@
 // A tiny element builder for the panel's hand-drawn views, plus the results grid both the SQL
 // view and table previews draw.
-import type { QueryResult } from '../../src/types'
+import type { Cell, QueryResult } from '../../src/types'
 
 type Props = Record<string, unknown> & { class?: string; dataset?: Record<string, string> }
 type Child = Node | string | null | undefined | false
@@ -35,11 +35,16 @@ export type GridOptions = {
   onSort?: (sort: Sort) => void
   /** A row was clicked, by its index among all rows drawn so far. */
   onRow?: (index: number) => void
+  /** Adds to a drawn cell: a foreign key link, the mark of a staged change. */
+  decorate?: (td: HTMLTableCellElement, column: number, row: number) => void
 }
+
+const gridOptions = new WeakMap<HTMLTableElement, GridOptions>()
 
 /** Rows as a grid with a sticky header and row numbers. */
 export function resultTable(result: QueryResult, options: GridOptions = {}): HTMLTableElement {
   const table = h('table', { class: options.onRow ? 'clickable' : undefined })
+  gridOptions.set(table, options)
   const head = table.createTHead().insertRow()
   head.append(h('th', { class: 'n' }, '#'))
   for (const name of result.columns) {
@@ -71,17 +76,20 @@ export function appendRows(table: HTMLTableElement, rows: QueryResult['rows'], s
   rows.forEach((row, i) => {
     const tr = body.insertRow()
     tr.dataset.index = String(start + i)
+    const decorate = gridOptions.get(table)?.decorate
     tr.append(h('td', { class: 'n' }, String(start + i + 1)))
-    for (const value of row) {
-      if (value === null) tr.append(h('td', { class: 'null' }, 'NULL'))
-      else
-        tr.append(
-          h(
-            'td',
-            { class: typeof value === 'number' ? 'num' : undefined, title: typeof value === 'string' && value.length > 60 ? value : undefined },
-            String(value)
-          )
-        )
-    }
+    row.forEach((value, c) => {
+      const td = h('td')
+      fillCell(td, value)
+      tr.append(td)
+      decorate?.(td, c, start + i)
+    })
   })
+}
+
+/** Draws a value in a cell: NULL muted, numbers right-aligned, long text in a tooltip. */
+export function fillCell(td: HTMLTableCellElement, value: Cell): void {
+  td.className = value === null ? 'null' : typeof value === 'number' ? 'num' : ''
+  td.title = typeof value === 'string' && value.length > 60 ? value : ''
+  td.textContent = value === null ? 'NULL' : String(value)
 }

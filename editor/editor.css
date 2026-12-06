@@ -742,3 +742,91 @@ pre.ddl {
   margin-top: 4px;
   font-weight: normal;
 }
+
+/* ---- Editing: staged changes, foreign key links ---- */
+td.changed {
+  background: color-mix(in srgb, #eab308 22%, transparent);
+  box-shadow: inset 2px 0 0 #eab308;
+}
+td.deleted {
+  text-decoration: line-through;
+  color: var(--orca-destructive);
+  background: color-mix(in srgb, var(--orca-destructive) 12%, transparent);
+}
+tr.inserted td {
+  background: color-mix(in srgb, #22c55e 14%, transparent);
+}
+td.editing {
+  padding: 0;
+  position: relative;
+}
+input.cell-input {
+  width: 100%;
+  min-width: 80px;
+  border: none;
+  border-radius: 0;
+  outline: 2px solid var(--orca-ring);
+  outline-offset: -2px;
+  padding: 4px 26px 4px 8px;
+  font: inherit;
+  background: var(--orca-background);
+}
+button.cell-null {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 5px;
+  font-size: 11px;
+  background: var(--orca-secondary);
+  border: none;
+}
+td.fk {
+  padding-right: 22px;
+  position: relative;
+}
+button.fk-jump {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 0 4px;
+  font-size: 11px;
+  border: none;
+  background: none;
+  color: var(--orca-muted-foreground);
+}
+button.fk-jump:hover {
+  color: var(--orca-primary);
+  background: var(--orca-accent);
+}
+.stage-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--orca-border);
+  background: color-mix(in srgb, #eab308 10%, var(--orca-card));
+  position: sticky;
+  bottom: 0;
+}
+.stage-bar .note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.stage-bar.shake {
+  animation: shake 0.35s;
+}
+@keyframes shake {
+  25% { transform: translateX(-4px); }
+  75% { transform: translateX(4px); }
+}
+.danger-text {
+  color: var(--orca-destructive);
+}
+button.icon.small.link {
+  opacity: 1;
+  color: var(--orca-primary);
+}

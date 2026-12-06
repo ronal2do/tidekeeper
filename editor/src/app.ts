@@ -2,10 +2,10 @@
 // workbench a connection opens into, with Tables and Query tabs over one shared results grid.
 // The Query tab's editor lives in main.ts; the two talk through `tk:*` window events.
 import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
-import type { Connection, ConnectionForm, QueryResult, TableRef, TableStructure, Tone } from '../../src/types'
-import { appendRows, errorBox, h, message, resultTable, type Sort } from './dom'
+import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure, Tone } from '../../src/types'
+import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
-import { exportControl, showRowDetail } from './views'
+import { closeRowDetail, exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
 
 type View = 'connections' | 'workbench'
@@ -527,8 +527,17 @@ function renderTables(): void {
   pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter' }, search), list)
 }
 
-/** A table in the shared results area: its data (filtered, sorted, page by page) or its structure. */
-async function preview(t: TableRef): Promise<void> {
+/** A literal for a quick WHERE, quoted the way every supported database accepts. */
+const literal = (v: Cell) => (v === null ? 'NULL' : typeof v === 'number' ? String(v) : `'${String(v).replace(/'/g, "''")}'`)
+
+/** A cell the grid cut short or drew as hex: editing it would write the cut value back. */
+const uneditable = (v: Cell) => typeof v === 'string' && ((v.length >= 401 && v.endsWith('…')) || /^\\x[0-9a-f]*…?$/.test(v))
+
+/**
+ * A table in the shared results area: its data (filtered, sorted, page by page, editable when it
+ * has a primary key) or its structure. `initialWhere` opens it filtered, as a foreign key link does.
+ */
+async function preview(t: TableRef, initialWhere = ''): Promise<void> {
   const conn = current()
   if (!conn) return
   for (const row of Array.from(document.querySelectorAll<HTMLElement>('.table-row'))) {
@@ -536,15 +545,33 @@ async function preview(t: TableRef): Promise<void> {
   }
   const results = $('results')
   let mode: 'data' | 'structure' = 'data'
-  let where = ''
+  let where = initialWhere
   let sort: Sort | null = null
   let columns: string[] = []
   const rows: QueryResult['rows'] = []
   let table: HTMLTableElement | null = null
 
+  // What the person changed and has not applied yet.
+  const updates = new Map<number, Record<string, Cell>>()
+  const deletes = new Set<number>()
+  const inserts: Record<string, Cell>[] = []
+  const staged = () => updates.size + deletes.size + inserts.length
+
+  // The structure decides what can be edited (a primary key) and which columns link elsewhere.
+  let structure: TableStructure | null = null
+  const structureReady: Promise<TableStructure | null> = orca.plugin
+    .request('table.structure', { id: conn.id, schema: t.schema, table: t.name })
+    .then((s) => (structure = s))
+    .catch(() => null)
+  const pkColumns = () => structure?.columns.filter((c) => c.pk).map((c) => c.name) ?? []
+  const fkFor = (column: string) => structure?.foreignKeys.find((k) => k.columns.length === 1 && k.columns[0] === column)
+  const canEdit = () => !conn.readOnly && pkColumns().length > 0 && t.kind === 'table'
+
   const status = h('span', { class: 'muted small grow' })
   const body = h('div', { class: 'grid' })
   const more = h('button', { class: 'wide' }, 'Load more')
+  const editNote = h('span', { class: 'muted small' })
+  const stageBar = h('div', { class: 'stage-bar', hidden: true })
   const tabs = h(
     'span',
     { class: 'segmented small-seg', role: 'radiogroup', 'aria-label': 'Data or structure' },
@@ -555,6 +582,7 @@ async function preview(t: TableRef): Promise<void> {
   const filterBox = h('input', {
     type: 'search',
     class: 'mono',
+    value: where,
     placeholder: "WHERE …   e.g. status = 'active' AND created_at > now() - interval '7 days'",
     onkeydown: (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
@@ -584,28 +612,47 @@ async function preview(t: TableRef): Promise<void> {
         ...(sort ? { orderBy: sort } : {})
       })
   }))
-  const importButton = h('button', { title: conn.readOnly ? `${conn.name} is in read-only mode` : 'Insert rows from a CSV or JSON file', disabled: Boolean(conn.readOnly), onclick: () => pickImport(conn, t, () => void preview(t)) }, 'Import…')
+  const importButton = h(
+    'button',
+    {
+      title: conn.readOnly ? `${conn.name} is in read-only mode` : 'Insert rows from a CSV or JSON file',
+      disabled: Boolean(conn.readOnly),
+      onclick: () => pickImport(conn, t, () => void preview(t))
+    },
+    'Import…'
+  )
+  const addRow = h('button', { title: 'Stage a new row', onclick: () => stageInsert() }, '+ Row')
   const filterRow = h('div', { class: 'pad-x filter-row' }, filterBox)
-  const tools = h('div', { class: 'pad-x tools' }, exporter, importButton)
+  const tools = h('div', { class: 'pad-x tools' }, exporter, importButton, addRow, editNote)
 
   results.replaceChildren(
     h('div', { class: 'pad-x preview-head' }, h('strong', {}, qualified(t)), tabs, status),
     tools,
     filterRow,
     body,
-    more
+    more,
+    stageBar
   )
 
   function setMode(m: 'data' | 'structure'): void {
+    if (m === mode) return
+    if (staged()) return blocked()
     mode = m
     for (const b of Array.from(tabs.querySelectorAll<HTMLButtonElement>('button'))) b.setAttribute('aria-checked', String(b.dataset.mode === m))
     filterRow.hidden = m !== 'data'
     tools.hidden = m !== 'data'
     if (m === 'data') void reload()
-    else void structure()
+    else void showStructure()
+  }
+
+  /** Re-reading would drop staged changes, so say so instead. */
+  function blocked(): void {
+    stageBar.classList.add('shake')
+    setTimeout(() => stageBar.classList.remove('shake'), 400)
   }
 
   async function reload(): Promise<void> {
+    if (staged()) return blocked()
     rows.length = 0
     table = null
     body.replaceChildren(h('p', { class: 'hint' }, `Reading ${qualified(t)}…`))
@@ -616,31 +663,53 @@ async function preview(t: TableRef): Promise<void> {
   async function page(): Promise<void> {
     more.disabled = true
     try {
-      const result: QueryResult = await orca.plugin.request('table.preview', {
-        id: conn!.id,
-        schema: t.schema,
-        table: t.name,
-        limit: PAGE,
-        offset: rows.length,
-        ...(where ? { where } : {}),
-        ...(sort ? { orderBy: sort } : {})
-      })
+      const [result] = await Promise.all([
+        orca.plugin.request('table.preview', {
+          id: conn!.id,
+          schema: t.schema,
+          table: t.name,
+          limit: PAGE,
+          offset: rows.length,
+          ...(where ? { where } : {}),
+          ...(sort ? { orderBy: sort } : {})
+        }),
+        structureReady
+      ])
       if (mode !== 'data') return
       columns = result.columns
+      // Rows go in first: drawing a cell looks its value up to link foreign keys.
+      const start = rows.length
+      rows.push(...result.rows)
       if (!table) {
         table = resultTable(result, {
           sort,
           onSort: (next) => {
+            if (staged()) return blocked()
             sort = next
             void reload()
           },
-          onRow: (i) => showRowDetail(columns, rows[i], `${qualified(t)} · row ${i + 1}`)
+          onRow: (i) => openRow(i),
+          decorate
+        })
+        table.addEventListener('dblclick', (e) => {
+          const td = (e.target as HTMLElement).closest('td') as HTMLTableCellElement | null
+          const tr = td?.parentElement as HTMLTableRowElement | undefined
+          if (td && tr?.dataset.index !== undefined && td.cellIndex > 0) editCell(td, Number(tr.dataset.index), td.cellIndex - 1)
         })
         body.replaceChildren(table)
-      } else appendRows(table, result.rows, rows.length)
-      rows.push(...result.rows)
+      } else appendRows(table, result.rows, start)
       status.textContent = `${rows.length}${result.truncated ? '+' : ''} rows${where ? ' (filtered)' : ''} · ${result.ms} ms`
       more.hidden = !result.truncated
+      addRow.hidden = !canEdit()
+      editNote.textContent = conn!.readOnly
+        ? 'Read-only connection'
+        : t.kind !== 'table'
+          ? 'Views are read-only'
+          : canEdit()
+            ? 'Double-click a cell to edit'
+            : structure
+              ? 'No primary key: rows cannot be edited'
+              : ''
     } catch (error) {
       body.replaceChildren(errorBox(message(error)))
       status.textContent = ''
@@ -649,16 +718,227 @@ async function preview(t: TableRef): Promise<void> {
     }
   }
 
-  async function structure(): Promise<void> {
+  /** Foreign key arrows and the marks of staged changes, on every drawn cell. */
+  function decorate(td: HTMLTableCellElement, column: number, row: number): void {
+    const name = columns[column]
+    const changed = updates.get(row)
+    if (changed && name in changed) {
+      fillCell(td, changed[name])
+      td.classList.add('changed')
+      td.title = `Was: ${rows[row]?.[column] ?? 'NULL'}`
+    }
+    if (deletes.has(row)) td.classList.add('deleted')
+    const fk = fkFor(name)
+    const value = changed && name in changed ? changed[name] : rows[row]?.[column]
+    if (fk && value !== null && value !== undefined) {
+      td.classList.add('fk')
+      td.append(
+        h(
+          'button',
+          {
+            class: 'fk-jump',
+            title: `Open ${fk.refTable} where ${fk.refColumns[0]} = ${value}`,
+            onclick: (e: Event) => {
+              e.stopPropagation()
+              followKey(fk.refSchema, fk.refTable, fk.refColumns[0], value)
+            }
+          },
+          '↗'
+        )
+      )
+    }
+  }
+
+  function followKey(schema: string, refTable: string, column: string, value: Cell): void {
+    if (staged()) return blocked()
+    const ref = tables?.find((x) => x.name === refTable && x.schema === schema) ?? { schema, name: refTable, kind: 'table' as const }
+    void preview(ref, value === null ? '' : `${quote(column)} = ${literal(value)}`)
+  }
+
+  function redraw(row: number): void {
+    const tr = table?.querySelector<HTMLTableRowElement>(`tbody tr[data-index="${row}"]`)
+    if (!tr) return
+    rows[row].forEach((v, c) => {
+      const td = tr.cells[c + 1]
+      td.classList.remove('changed', 'deleted', 'fk', 'editing')
+      fillCell(td, v)
+      decorate(td, c, row)
+    })
+    drawStageBar()
+  }
+
+  function editCell(td: HTMLTableCellElement, row: number, column: number): void {
+    if (!canEdit() || deletes.has(row)) return
+    const name = columns[column]
+    const original = rows[row][column]
+    const current = updates.get(row)?.[name] ?? original
+    if (uneditable(current)) {
+      editNote.textContent = 'That value is cut short or binary here; change it with a query.'
+      return
+    }
+    const input = h('input', { class: 'cell-input', value: current === null ? '' : String(current), placeholder: current === null ? 'NULL' : '' })
+    let done = false
+    /** Stages `next` (undefined cancels) and draws the cell again; runs once, from Enter, Esc, ∅ or blur. */
+    const finish = (next: Cell | undefined) => {
+      if (done) return
+      done = true
+      if (next !== undefined && !(next === '' && current === null)) {
+        const set = { ...(updates.get(row) ?? {}) }
+        if (String(next) === String(original) && (next === null) === (original === null)) delete set[name]
+        else set[name] = next
+        if (Object.keys(set).length) updates.set(row, set)
+        else updates.delete(row)
+      }
+      redraw(row)
+    }
+    const commit = (next: Cell) => finish(next)
+    const setNull = h('button', { class: 'cell-null', title: 'Set NULL', onmousedown: (e: Event) => (e.preventDefault(), commit(null)) }, '∅')
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') commit(input.value)
+      if (e.key === 'Escape') finish(undefined)
+    })
+    input.addEventListener('blur', () => finish(input.value))
+    td.replaceChildren(input, setNull)
+    td.classList.add('editing')
+    input.focus()
+    input.select()
+  }
+
+  function openRow(i: number): void {
+    const shown = columns.map((c, k) => (updates.get(i) && c in updates.get(i)! ? updates.get(i)![c] : rows[i][k]))
+    const links = Object.fromEntries(
+      columns
+        .map((c, k) => [k, fkFor(c), shown[k]] as const)
+        .filter(([, fk, v]) => fk && v !== null)
+        .map(([k, fk, v]) => [k, { label: `Open ${fk!.refTable} ↗`, go: () => followKey(fk!.refSchema, fk!.refTable, fk!.refColumns[0], v) }])
+    )
+    const actions = canEdit()
+      ? [
+          h(
+            'button',
+            {
+              class: deletes.has(i) ? '' : 'danger-text',
+              onclick: () => {
+                if (deletes.has(i)) deletes.delete(i)
+                else deletes.add(i)
+                closeRowDetail()
+                redraw(i)
+              }
+            },
+            deletes.has(i) ? 'Keep row' : 'Delete row'
+          )
+        ]
+      : []
+    showRowDetail(columns, shown, `${qualified(t)} · row ${i + 1}`, { links, actions })
+  }
+
+  function stageInsert(): void {
+    if (!canEdit() || !table) return
+    const values: Record<string, Cell> = {}
+    inserts.push(values)
+    const tr = h('tr', { class: 'inserted' }, h('td', { class: 'n' }, '+'))
+    for (const c of columns) {
+      const col = structure?.columns.find((x) => x.name === c)
+      const input = h('input', {
+        class: 'cell-input',
+        placeholder: col?.default != null || col?.pk ? 'default' : col?.nullable ? 'NULL' : '',
+        oninput: (e: Event) => {
+          const v = (e.target as HTMLInputElement).value
+          if (v === '') delete values[c]
+          else values[c] = v
+        }
+      })
+      tr.append(h('td', { class: 'editing' }, input))
+    }
+    const cancel = h('button', {
+      class: 'icon small',
+      title: 'Drop this new row',
+      onclick: () => {
+        inserts.splice(inserts.indexOf(values), 1)
+        tr.remove()
+        drawStageBar()
+      }
+    }, '✕')
+    tr.cells[0].append(cancel)
+    table.tBodies[0].prepend(tr)
+    ;(tr.querySelector('input') as HTMLInputElement | null)?.focus()
+    drawStageBar()
+  }
+
+  function edits(): RowEdit[] {
+    const keyOf = (i: number) => Object.fromEntries(pkColumns().map((c) => [c, rows[i][columns.indexOf(c)]]))
+    return [
+      ...[...updates.entries()].filter(([i]) => !deletes.has(i)).map(([i, set]) => ({ op: 'update' as const, key: keyOf(i), set })),
+      ...inserts.map((values) => ({ op: 'insert' as const, values: { ...values } })),
+      ...[...deletes].map((i) => ({ op: 'delete' as const, key: keyOf(i) }))
+    ]
+  }
+
+  function discard(): void {
+    updates.clear()
+    deletes.clear()
+    inserts.length = 0
+    table?.querySelectorAll('tr.inserted').forEach((tr) => tr.remove())
+    rows.forEach((_, i) => redraw(i))
+    drawStageBar()
+  }
+
+  function drawStageBar(): void {
+    const n = staged()
+    stageBar.hidden = n === 0
+    if (!n) return
+    const note = h('span', { class: 'note' })
+    const run = async (dryRun: boolean, button: HTMLButtonElement) => {
+      button.disabled = true
+      try {
+        const answer = await orca.plugin.request('table.apply', { id: conn!.id, schema: t.schema, table: t.name, edits: edits(), ...(dryRun ? { dryRun } : {}) })
+        if (dryRun) {
+          try {
+            await navigator.clipboard.writeText(answer.sql)
+            note.textContent = 'SQL copied.'
+          } catch {
+            showRowDetail(['SQL'], [answer.sql], `Changes to ${qualified(t)} as SQL`)
+          }
+          note.dataset.tone = 'success'
+          return
+        }
+        updates.clear()
+        deletes.clear()
+        inserts.length = 0
+        stageBar.hidden = true
+        status.textContent = `Applied: ${answer.affected} row${answer.affected === 1 ? '' : 's'} changed.`
+        await reload()
+      } catch (error) {
+        note.textContent = message(error)
+        note.dataset.tone = 'danger'
+      } finally {
+        button.disabled = false
+      }
+    }
+    const copy = h('button', {}, 'Copy SQL')
+    copy.addEventListener('click', () => void run(true, copy))
+    const apply = h('button', { class: 'primary' }, 'Apply')
+    apply.addEventListener('click', () => void run(false, apply))
+    stageBar.replaceChildren(
+      h('strong', {}, `${n} change${n === 1 ? '' : 's'}`),
+      note,
+      h('span', { class: 'grow' }),
+      copy,
+      h('button', { onclick: discard }, 'Discard'),
+      apply
+    )
+  }
+
+  async function showStructure(): Promise<void> {
     more.hidden = true
     status.textContent = ''
     body.replaceChildren(h('p', { class: 'hint' }, `Reading the structure of ${qualified(t)}…`))
     try {
-      const s: TableStructure = await orca.plugin.request('table.structure', { id: conn!.id, schema: t.schema, table: t.name })
+      const s = (await structureReady) ?? (await orca.plugin.request('table.structure', { id: conn!.id, schema: t.schema, table: t.name }))
       if (mode !== 'structure') return
       const cols = resultTable({
         columns: ['column', 'type', 'nullable', 'default', 'key'],
-        rows: s.columns.map((c) => [c.name, c.type, c.nullable ? 'yes' : 'no', c.default, c.pk ? 'PK' : null]),
+        rows: s.columns.map((c) => [c.name, c.type, c.nullable ? 'yes' : 'no', c.default, c.pk ? 'PK' : fkFor(c.name) ? 'FK' : null]),
         rowCount: s.columns.length,
         truncated: false,
         ms: 0,
@@ -675,7 +955,19 @@ async function preview(t: TableRef): Promise<void> {
           : h('p', { class: 'muted pad-x' }, 'None.'),
         h('h4', { class: 'pad-x' }, `Foreign keys (${s.foreignKeys.length})`),
         s.foreignKeys.length
-          ? h('ul', { class: 'defs' }, ...s.foreignKeys.map((k) => h('li', {}, h('strong', {}, k.name), h('code', {}, k.definition))))
+          ? h(
+              'ul',
+              { class: 'defs' },
+              ...s.foreignKeys.map((k) =>
+                h(
+                  'li',
+                  {},
+                  h('strong', {}, k.name),
+                  h('button', { class: 'icon small', title: `Open ${k.refTable}`, onclick: () => followKey(k.refSchema, k.refTable, k.refColumns[0], null) }, `${k.refTable} ↗`),
+                  h('code', {}, k.definition)
+                )
+              )
+            )
           : h('p', { class: 'muted pad-x' }, 'None.'),
         h('h4', { class: 'pad-x ddl-head' }, h('span', { class: 'grow' }, 'DDL'), copyDdl),
         h('pre', { class: 'ddl' }, s.ddl)
