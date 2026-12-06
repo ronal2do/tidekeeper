@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "vendor": "esbuild vendor/drivers.src.mjs --bundle --platform=node --format=esm --target=node20 --external:pg-native --outfile=vendor/drivers.mjs --banner:js=\"import { createRequire as __tkCreateRequire } from 'node:module'; const require = __tkCreateRequire(import.meta.url);\"",
+    "vendor": "esbuild vendor/src/pg.mjs vendor/src/mysql.mjs vendor/src/mssql.mjs vendor/src/ssh.mjs --bundle --minify --platform=node --format=esm --target=node20 --external:pg-native --external:cpu-features --external:*.node --outdir=vendor --out-extension:.js=.mjs --banner:js=\"import { createRequire as __tkCreateRequire } from 'node:module'; const require = __tkCreateRequire(import.meta.url);\"",
     "typecheck": "tsc -p .",
     "editor": "esbuild editor/src/main.ts --bundle --format=esm --target=es2022 --minify --outfile=editor/dist/editor.js",
     "build": "npm run vendor && npm run editor"
@@ -16,13 +16,21 @@
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
+    "@types/mssql": "^12.3.2",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
+    "@types/ssh2": "^1.15.6",
     "codemirror": "^6.0.2",
     "esbuild": "^0.25.12",
+    "mssql": "^11.0.3",
+    "mysql2": "^3.26.1",
     "pg": "^8.23.1",
+    "ssh2": "^1.17.0",
     "typescript": "^5.9.3"
   },
   "license": "MIT",
-  "repository": "github:ronal2do/tidekeeper"
+  "repository": "github:ronal2do/tidekeeper",
+  "overrides": {
+    "@types/node": "$@types/node"
+  }
 }

@@ -5,7 +5,7 @@ export interface Connection {
   /** `saved:<uuid>` for one the person added, `env:<file>#<key>` or `file:<path>` for one found in the workspace. */
   id: string
   name: string
-  kind: 'postgres' | 'sqlite' | 'mysql' | 'unknown'
+  kind: DbKind
   /** Where it points, password removed: `user@host:5432/db` or a file path. */
   detail: string
   source: 'saved' | 'workspace'
@@ -16,6 +16,9 @@ export interface Connection {
   /** A colour label, such as red for production. */
   color?: Tone
 }
+
+/** Every database Tidekeeper can open; `unknown` is a URL it does not recognise. */
+export type DbKind = 'postgres' | 'cockroach' | 'mysql' | 'mariadb' | 'mssql' | 'sqlite' | 'unknown'
 
 export interface TableStructure {
   columns: { name: string; type: string; nullable: boolean; default: string | null; pk: boolean }[]
@@ -46,12 +49,28 @@ export interface Target {
   ssl?: SslOptions
   /** SQLite: the database file. */
   file?: string
+  /** Reach the database through SSH (Host and port mode). */
+  ssh?: SshHop & { bastion?: SshHop }
+  /** Set by the tunnel: the database's own name, for TLS, while the driver connects to 127.0.0.1. */
+  servername?: string
+}
+
+/** One SSH server: the tunnel's, or the bastion it hops through. */
+export interface SshHop {
+  host: string
+  port?: number
+  user: string
+  /** `auto` tries the running SSH agent, then ~/.ssh/id_ed25519, id_ecdsa and id_rsa. */
+  auth: 'auto' | 'password' | 'key'
+  password?: string
+  keyPath?: string
+  passphrase?: string
 }
 
 /** The connection form, as the panel edits it. */
 export interface ConnectionForm {
   name: string
-  kind: 'postgres' | 'sqlite'
+  kind: Exclude<DbKind, 'unknown'>
   mode: 'host' | 'url'
   host: string
   port: string
@@ -66,6 +85,22 @@ export interface ConnectionForm {
   ca: string
   readOnly: boolean
   color: Tone | 'none'
+  ssh: boolean
+  sshHost: string
+  sshPort: string
+  sshUser: string
+  sshAuth: SshHop['auth']
+  /** Empty while editing means "keep the saved one", as for the database password. */
+  sshPassword: string
+  sshKeyPath: string
+  sshPassphrase: string
+  bastion: boolean
+  bastionHost: string
+  bastionPort: string
+  bastionUser: string
+  bastionAuth: SshHop['auth']
+  bastionPassword: string
+  bastionKeyPath: string
 }
 
 export interface TableRef {

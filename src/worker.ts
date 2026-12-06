@@ -4,10 +4,8 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { discover, resolveWorkspaceUrl, withReason, kindOf } from './discover'
-import { listColumns, listTables, previewTable, queryPage, runQuery, testConnection } from './drivers'
+import { importRows, listColumns, listTables, previewTable, queryPage, runQuery, tableStructure, testConnection } from './drivers'
 import { describe, formFromTarget, formFromUrl, parseSecret, targetFromForm } from './forms'
-import { importRows } from './importer'
-import { tableStructure } from './structure'
 import type { Connection, ConnectionForm, Target } from './types'
 
 const SAVED = 'connections'

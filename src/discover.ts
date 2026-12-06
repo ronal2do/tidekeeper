@@ -14,7 +14,10 @@ export type ConnKind = Connection['kind']
 export function kindOf(url: string): ConnKind {
   const scheme = url.slice(0, url.indexOf(':')).toLowerCase()
   if (scheme === 'postgres' || scheme === 'postgresql') return 'postgres'
-  if (scheme === 'mysql' || scheme === 'mariadb') return 'mysql'
+  if (scheme === 'cockroachdb') return 'cockroach'
+  if (scheme === 'mysql') return 'mysql'
+  if (scheme === 'mariadb') return 'mariadb'
+  if (scheme === 'sqlserver' || scheme === 'mssql') return 'mssql'
   if (scheme === 'file' || scheme === 'sqlite' || scheme === 'sqlite3') return 'sqlite'
   return 'unknown'
 }
@@ -22,6 +25,13 @@ export function kindOf(url: string): ConnKind {
 /** `user@host:5432/db` for a server URL; the path for SQLite. Never includes a password. */
 export function redact(url: string): string {
   if (kindOf(url) === 'sqlite') return url
+  // Prisma's SQL Server form: sqlserver://host:port;database=…;user=…;password=…
+  if (/^sqlserver:/i.test(url)) {
+    const [host, ...pairs] = url.replace(/^sqlserver:\/\//i, '').split(';')
+    const get = (k: string) => pairs.find((p) => p.toLowerCase().startsWith(`${k}=`))?.split('=')[1]
+    const user = get('user') ?? get('username')
+    return `${user ? `${user}@` : ''}${host}/${get('database') ?? ''}`
+  }
   try {
     const u = new URL(url)
     const user = u.username ? `${decodeURIComponent(u.username)}@` : ''
@@ -32,7 +42,6 @@ export function redact(url: string): string {
 }
 
 export function unsupportedReason(kind: ConnKind): string | undefined {
-  if (kind === 'mysql') return 'MySQL support is coming; Postgres and SQLite work today.'
   if (kind === 'unknown') return 'Tidekeeper does not recognise this URL scheme.'
   return undefined
 }
