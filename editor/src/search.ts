@@ -1,7 +1,7 @@
 // Quick search (Ctrl+K): one box over connections, the open database's tables and saved queries.
 import { h } from './dom'
 
-export type SearchItem = { kind: 'connection' | 'table' | 'query'; label: string; detail: string; pick: () => void }
+export type SearchItem = { kind: 'connection' | 'table' | 'query'; label: string; detail: string; icon?: HTMLElement; pick: () => void }
 
 let open: HTMLElement | null = null
 
@@ -47,7 +47,7 @@ export function showSearch(items: () => Promise<SearchItem[]>): void {
                 'aria-selected': String(i === active),
                 onclick: () => (close(), it.pick())
               },
-              h('span', { class: `search-kind ${it.kind}` }, it.kind === 'connection' ? 'DB' : it.kind === 'table' ? 'TBL' : 'SQL'),
+              it.icon?.cloneNode(true) ?? h('span', { class: `search-kind ${it.kind}` }, it.kind === 'table' ? 'TBL' : 'SQL'),
               h('span', { class: 'conn-text' }, h('span', { class: 'conn-name' }, it.label), h('span', { class: 'conn-detail' }, it.detail))
             )
           )

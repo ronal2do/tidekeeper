@@ -88,7 +88,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       source: 'saved',
       ...withReason(target.kind),
       ...(form.readOnly ? { readOnly: true } : {}),
-      ...(form.color !== 'none' ? { color: form.color } : {})
+      ...(form.color !== 'none' ? { color: form.color } : {}),
+      ...(form.icon ? { icon: form.icon } : {})
     }
     await orca.secrets.set(secretKey(conn.id), JSON.stringify(target))
     const others = (await savedConnections(orca)).filter((c) => c.id !== conn.id)

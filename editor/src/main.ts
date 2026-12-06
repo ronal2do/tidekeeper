@@ -87,7 +87,8 @@ async function loadConnections(): Promise<void> {
     const g = document.createElement('optgroup')
     g.label = label
     for (const c of items) {
-      const o = new Option(c.unsupported ? `${c.name} (not supported yet)` : c.name, c.id)
+      const label = `${c.icon ? `${c.icon} ` : ''}${c.name}`
+      const o = new Option(c.unsupported ? `${label} (not supported yet)` : label, c.id)
       o.disabled = Boolean(c.unsupported)
       o.title = c.detail
       g.append(o)

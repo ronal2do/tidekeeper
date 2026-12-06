@@ -1,8 +1,8 @@
 // The Tidekeeper panel: the Connections view (list and the Beekeeper-style form), and the
 // workbench a connection opens into, with Tables and Query tabs over one shared results grid.
 // The Query tab's editor lives in main.ts; the two talk through `tk:*` window events.
-import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
-import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure, Tone } from '../../src/types'
+import { colorOf, DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
+import type { Cell, ConnColor, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure } from '../../src/types'
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
 import { showErd } from './erd'
@@ -39,13 +39,51 @@ const DATABASE_HINTS: Record<ConnectionForm['kind'], string> = {
   sqlite: ''
 }
 
-const COLORS: { value: Tone | 'none'; label: string }[] = [
+const COLORS: { value: ConnColor | 'none'; label: string }[] = [
   { value: 'none', label: 'None' },
-  { value: 'accent', label: 'Blue' },
-  { value: 'success', label: 'Green' },
-  { value: 'warning', label: 'Yellow' },
-  { value: 'danger', label: 'Red (production)' }
+  { value: 'red', label: 'Red, for production' },
+  { value: 'orange', label: 'Orange' },
+  { value: 'amber', label: 'Amber, for staging' },
+  { value: 'green', label: 'Green, for local' },
+  { value: 'teal', label: 'Teal' },
+  { value: 'blue', label: 'Blue' },
+  { value: 'indigo', label: 'Indigo' },
+  { value: 'purple', label: 'Purple' },
+  { value: 'pink', label: 'Pink' },
+  { value: 'gray', label: 'Gray' }
 ]
+
+/** Icons to tell connections apart at a glance; none draws the database kind instead. */
+const ICONS = ['🐘', '🐬', '🦭', '🪳', '🗄️', '🧪', '🚀', '🏭', '🏗️', '🛠️', '💳', '📊', '📦', '🔒', '🌍', '☁️', '🐳', '🧾', '👤', '🛒', '📨', '⚡', '🔥', '⭐']
+
+/** Two letters for each kind of database, drawn when a connection has no icon. */
+const KIND_GLYPH: Record<Connection['kind'], string> = {
+  postgres: 'PG',
+  cockroach: 'CR',
+  mysql: 'MY',
+  mariadb: 'MA',
+  mssql: 'MS',
+  sqlite: 'SQ',
+  unknown: '?'
+}
+const KIND_LABEL: Record<Connection['kind'], string> = {
+  postgres: 'Postgres',
+  cockroach: 'CockroachDB',
+  mysql: 'MySQL',
+  mariadb: 'MariaDB',
+  mssql: 'SQL Server',
+  sqlite: 'SQLite',
+  unknown: 'unknown'
+}
+
+const colorClass = (conn: Pick<Connection, 'color'>) => `c-${conn.color ? colorOf(conn.color) : 'none'}`
+
+/** The connection's icon, or its database kind, ringed in its colour. */
+export function connIcon(conn: Pick<Connection, 'color' | 'icon' | 'kind'>): HTMLElement {
+  return conn.icon
+    ? h('span', { class: `conn-icon emoji ${colorClass(conn)}`, 'aria-hidden': 'true' }, conn.icon)
+    : h('span', { class: `conn-icon glyph k-${conn.kind} ${colorClass(conn)}`, title: KIND_LABEL[conn.kind] }, KIND_GLYPH[conn.kind])
+}
 const TYPES = [
   { value: 'postgres', label: 'Postgres' },
   { value: 'sqlite', label: 'SQLite' },
@@ -112,8 +150,8 @@ async function loadListing(): Promise<void> {
   }
 }
 
-function badge(text: string, tone: Tone | 'none' = 'none'): HTMLElement {
-  return h('span', { class: `badge tone-${tone}` }, text)
+function badge(text: string, color: Connection['color'] | 'none' = 'none'): HTMLElement {
+  return h('span', { class: `badge ${colorClass({ color: color === 'none' ? undefined : color })}` }, text)
 }
 
 function connectionRow(conn: Connection): HTMLElement {
@@ -134,14 +172,14 @@ function connectionRow(conn: Connection): HTMLElement {
       title: conn.unsupported ?? conn.detail,
       onclick: () => select(conn)
     },
-    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
+    connIcon(conn),
     h(
       'span',
       { class: 'conn-text' },
       h('span', { class: 'conn-name' }, conn.name),
       h('span', { class: 'conn-detail' }, [conn.readOnly ? 'read-only' : '', conn.detail, conn.unsupported ?? ''].filter(Boolean).join(' · '))
     ),
-    badge(conn.kind, conn.color ?? 'none'),
+    badge(KIND_LABEL[conn.kind], conn.color ?? 'none'),
     actions
   )
 }
@@ -404,7 +442,63 @@ function openForm(editing: Editing): void {
         field('Connection type', choice('kind', TYPES)),
         server,
         check('readOnly', 'Read-only mode', 'Tidekeeper refuses writes on this connection, whatever Allow writes says.'),
-        h('div', { class: 'two' }, field('Connection name', input('name', { placeholder: 'Staging' })), field('Color', choice('color', COLORS))),
+        field('Connection name', input('name', { placeholder: 'Staging' })),
+        field(
+          'Color',
+          h(
+            'div',
+            { class: 'swatches', role: 'radiogroup', 'aria-label': 'Color' },
+            ...COLORS.map((c) =>
+              h('button', {
+                class: `swatch c-${c.value}`,
+                role: 'radio',
+                title: c.label,
+                'aria-label': c.label,
+                'aria-checked': String(f.color === c.value),
+                onclick: () => {
+                  f.color = c.value
+                  draw()
+                }
+              })
+            )
+          )
+        ),
+        field(
+          'Icon',
+          h(
+            'div',
+            { class: 'icon-grid', role: 'radiogroup', 'aria-label': 'Icon' },
+            h(
+              'button',
+              {
+                class: 'icon-pick',
+                role: 'radio',
+                title: `No icon: show ${KIND_LABEL[f.kind]}`,
+                'aria-checked': String(!f.icon),
+                onclick: () => {
+                  f.icon = ''
+                  draw()
+                }
+              },
+              connIcon({ kind: f.kind, color: f.color === 'none' ? undefined : f.color })
+            ),
+            ...ICONS.map((icon) =>
+              h(
+                'button',
+                {
+                  class: 'icon-pick',
+                  role: 'radio',
+                  'aria-checked': String(f.icon === icon),
+                  onclick: () => {
+                    f.icon = icon
+                    draw()
+                  }
+                },
+                icon
+              )
+            )
+          )
+        ),
         note,
         h(
           'div',
@@ -434,10 +528,10 @@ function renderHead(): void {
   }
   const parts: (HTMLElement | null)[] = [
     h('button', { class: 'icon', title: 'Back to connections', onclick: back }, '←'),
-    h('span', { class: `dot tone-${conn.color ?? 'none'}` }),
+    connIcon(conn),
     h('span', { class: 'grow conn-text' }, h('strong', { class: 'conn-name' }, conn.name), h('span', { class: 'conn-detail' }, conn.detail)),
     conn.readOnly ? badge('read-only') : null,
-    badge(conn.kind, conn.color ?? 'none'),
+    badge(KIND_LABEL[conn.kind], conn.color ?? 'none'),
     h('button', { class: 'icon', title: 'Search (Ctrl+K)', onclick: () => showSearch(searchItems) }, '⌕'),
     h('button', { class: 'icon', title: 'Test connection', onclick: () => void testCurrent() }, '✓'),
     conn.source === 'saved' ? h('button', { class: 'icon', title: 'Edit connection', onclick: () => void editConnection(conn.id) }, '✎') : null
@@ -1187,7 +1281,7 @@ async function restore(): Promise<void> {
 async function searchItems(): Promise<SearchItem[]> {
   const items: SearchItem[] = all()
     .filter((c) => !c.unsupported)
-    .map((c) => ({ kind: 'connection', label: c.name, detail: c.detail, pick: () => select(c) }))
+    .map((c) => ({ kind: 'connection', label: c.name, detail: c.detail, icon: connIcon(c), pick: () => select(c) }))
   for (const t of tables ?? []) {
     items.push({
       kind: 'table',

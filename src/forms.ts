@@ -2,7 +2,7 @@
 // the tests use it, never the panel (whose runtime has no URL class guarantee).
 import { parseSqlServerUrl } from './dialects/mssql'
 import { kindOf, redact } from './discover'
-import { DEFAULT_PORTS, emptyForm } from './form-defaults'
+import { colorOf, DEFAULT_PORTS, emptyForm } from './form-defaults'
 import type { Connection, ConnectionForm, SshHop, Target } from './types'
 
 export { emptyForm }
@@ -113,7 +113,7 @@ function savedPassword(t?: Target): string {
 
 /** The form for an existing connection, passwords left out. */
 export function formFromTarget(conn: Connection, t: Target): ConnectionForm {
-  const form: ConnectionForm = { ...emptyForm(), name: conn.name, readOnly: Boolean(conn.readOnly), color: conn.color ?? 'none' }
+  const form: ConnectionForm = { ...emptyForm(), name: conn.name, readOnly: Boolean(conn.readOnly), color: conn.color ? colorOf(conn.color) : 'none', icon: conn.icon ?? '' }
   if (t.kind === 'sqlite') return { ...form, kind: 'sqlite', file: t.file ?? t.url ?? '' }
   if (t.kind === 'unknown') return form
   // A URL opens split into fields; its password stays saved and is never sent to the panel.

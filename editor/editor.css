@@ -1118,3 +1118,101 @@ button.search-item:hover {
   color: #22c55e;
   border-color: #22c55e;
 }
+
+/* ---- Connection colours and icons ---- */
+.c-red { --c: #ef4444; }
+.c-orange { --c: #f97316; }
+.c-amber { --c: #f59e0b; }
+.c-green { --c: #22c55e; }
+.c-teal { --c: #14b8a6; }
+.c-blue { --c: #3b82f6; }
+.c-indigo { --c: #6366f1; }
+.c-purple { --c: #a855f7; }
+.c-pink { --c: #ec4899; }
+.c-gray { --c: #9ca3af; }
+.badge[class*='c-']:not(.c-none) {
+  border-color: var(--c);
+  color: var(--c);
+}
+.conn-icon {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+.conn-icon:not(.c-none) {
+  box-shadow: 0 0 0 2px var(--c);
+}
+.conn-icon.emoji {
+  font-size: 15px;
+  background: color-mix(in srgb, var(--c, var(--orca-muted-foreground)) 16%, transparent);
+}
+.conn-icon.glyph {
+  font: 700 10px var(--orca-font-mono);
+  letter-spacing: 0.02em;
+  color: #fff;
+  background: var(--k);
+}
+/* Each kind's own colour, so PG and MY differ before any colour is picked. */
+.k-postgres { --k: #336791; }
+.k-cockroach { --k: #6933ff; }
+.k-mysql { --k: #00758f; }
+.k-mariadb { --k: #a0522d; }
+.k-mssql { --k: #b91c1c; }
+.k-sqlite { --k: #44789a; }
+.k-unknown { --k: #6b7280; }
+#wb-head .conn-icon {
+  width: 30px;
+  height: 30px;
+}
+.search-item .conn-icon {
+  width: 22px;
+  height: 22px;
+}
+.swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+button.swatch {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  background: var(--c);
+}
+button.swatch.c-none {
+  background: transparent;
+  border: 2px dashed var(--orca-border);
+}
+button.swatch[aria-checked='true'] {
+  outline: 2px solid var(--orca-foreground);
+  outline-offset: 2px;
+}
+.icon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+}
+button.icon-pick {
+  height: 34px;
+  padding: 0;
+  font-size: 17px;
+  background: none;
+  border: 1px solid transparent;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+button.icon-pick:hover {
+  background: var(--orca-accent);
+}
+button.icon-pick[aria-checked='true'] {
+  border-color: var(--orca-ring);
+  background: var(--orca-accent);
+}

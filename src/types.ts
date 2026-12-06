@@ -14,7 +14,9 @@ export interface Connection {
   /** The worker refuses writes on it whatever "Allow writes" says. */
   readOnly?: boolean
   /** A colour label, such as red for production. */
-  color?: Tone
+  color?: ConnColor | LegacyTone
+  /** An emoji the person picked; without one the panels draw the database kind. */
+  icon?: string
 }
 
 /** Every database Tidekeeper can open; `unknown` is a URL it does not recognise. */
@@ -76,6 +78,11 @@ export interface TableStructure {
   ddl: string
 }
 
+/** Connection colours. */
+export type ConnColor = 'red' | 'orange' | 'amber' | 'green' | 'teal' | 'blue' | 'indigo' | 'purple' | 'pink' | 'gray'
+/** The colours saved before there were ten: accent, success, warning, danger. */
+export type LegacyTone = Exclude<Tone, 'neutral'>
+
 export type Tone ='neutral' | 'accent' | 'success' | 'warning' | 'danger'
 
 export interface SslOptions {
@@ -133,7 +140,8 @@ export interface ConnectionForm {
   rejectUnauthorized: boolean
   ca: string
   readOnly: boolean
-  color: Tone | 'none'
+  color: ConnColor | 'none'
+  icon: string
   ssh: boolean
   sshHost: string
   sshPort: string

@@ -112,10 +112,11 @@ const secretOf = (host: ReturnType<typeof mockHost>, id: string) => String(host.
 test('saves a connection with its password in secrets only, and edits it without retyping', async () => {
   const host = hostFor(await workspaceWithDb())
   const worker = await mountWorker(main, { host })
-  const form = { ...emptyForm(), name: 'Staging', host: 'stg', user: 'me', password: 'hunter2', database: 'app', ssl: true, color: 'danger' as const }
+  const form = { ...emptyForm(), name: 'Staging', host: 'stg', user: 'me', password: 'hunter2', database: 'app', ssl: true, color: 'red' as const, icon: '🏭' }
   const conn = await worker.request('conn.save', { form })
   assert.equal(conn.detail, 'me@stg:5432/app · SSL')
-  assert.equal(conn.color, 'danger')
+  assert.equal(conn.color, 'red')
+  assert.equal(conn.icon, '🏭')
   assert.ok(!JSON.stringify(host.data().storage).includes('hunter2'))
   assert.equal(JSON.parse(secretOf(host, conn.id)).password, 'hunter2')
   assert.deepEqual(worker.posts, [{ event: 'conn.changed', payload: { count: 1 } }])

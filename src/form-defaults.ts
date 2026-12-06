@@ -1,5 +1,5 @@
 // The blank connection form. No Node imports: the panel loads this too.
-import type { ConnectionForm } from './types'
+import type { ConnColor, ConnectionForm, LegacyTone } from './types'
 
 export function emptyForm(): ConnectionForm {
   return {
@@ -18,6 +18,7 @@ export function emptyForm(): ConnectionForm {
     ca: '',
     readOnly: false,
     color: 'none',
+    icon: '',
     ssh: false,
     sshHost: '',
     sshPort: '22',
@@ -44,4 +45,11 @@ export const DEFAULT_PORTS: Record<ConnectionForm['kind'], string> = {
   mariadb: '3306',
   mssql: '1433',
   sqlite: ''
+}
+
+const LEGACY: Record<LegacyTone, ConnColor> = { accent: 'blue', success: 'green', warning: 'amber', danger: 'red' }
+
+/** A saved colour in today's palette: the four from before map to their nearest. */
+export function colorOf(color: ConnColor | LegacyTone): ConnColor {
+  return (LEGACY as Record<string, ConnColor>)[color] ?? (color as ConnColor)
 }
