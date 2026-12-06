@@ -4,6 +4,44 @@
   "name": "Tidekeeper",
   "version": "0.4.0",
   "description": "A Beekeeper-style database client: Postgres, MySQL, MariaDB, SQL Server, CockroachDB and SQLite, with SSH tunnels, found from each worktree's .env.",
+  "screenshots": [
+    {
+      "path": "docs/screenshots/1-connections.png",
+      "alt": "The Tidekeeper panel listing two databases found in a worktree and four saved connections, each with a coloured icon, its database kind and a masked host",
+      "caption": "Databases from each worktree’s .env and saved connections, with colours, icons and hidden hosts",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/screenshots/2-edit-data.png",
+      "alt": "A table of orcas open in Tidekeeper with one edited cell highlighted, a new row being added and a bar offering Copy SQL, Discard and Apply",
+      "caption": "Edit rows in place: staged changes, foreign key links, Apply in one transaction",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/screenshots/3-row-detail.png",
+      "alt": "A drawer showing every field of one sighting, with links to the orca, boat and researcher it refers to and its notes as formatted JSON",
+      "caption": "Every field of a row, JSON formatted, with links to the rows it points at",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/screenshots/4-query.png",
+      "alt": "The Query tab with a formatted SQL query highlighted and its 24 result rows below",
+      "caption": "SQL with highlighting, autocomplete and formatting; results you can sort, copy and export",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/screenshots/5-diagram.png",
+      "alt": "A schema diagram of six tables with curves from each foreign key to the table it references",
+      "caption": "A diagram of the tables and their relations",
+      "theme": "dark"
+    },
+    {
+      "path": "docs/screenshots/6-connection-form.png",
+      "alt": "The connection form for a Postgres database with SSL on and an SSH tunnel through a bastion host",
+      "caption": "Postgres, MySQL, MariaDB, SQL Server, CockroachDB and SQLite, over SSL and SSH with a bastion",
+      "theme": "dark"
+    }
+  ],
   "engines": {
     "orca": ">=1.4.291"
   },

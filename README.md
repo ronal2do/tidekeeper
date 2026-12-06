@@ -2,6 +2,13 @@
 
 A database client for [Orca](https://www.onorca.dev), in the spirit of [Beekeeper Studio](https://www.beekeeperstudio.io/): browse tables and run SQL without leaving Orca, against the database each worktree already uses.
 
+![Tidekeeper: a table open with staged edits](docs/screenshots/2-edit-data.png)
+
+| | |
+| --- | --- |
+| ![Connections](docs/screenshots/1-connections.png) | ![Query](docs/screenshots/4-query.png) |
+| ![Schema diagram](docs/screenshots/5-diagram.png) | ![Connection form](docs/screenshots/6-connection-form.png) |
+
 ## Install
 
 ```sh
@@ -15,6 +22,7 @@ Tidekeeper runs its own Node worker (that's what talks to your databases), so Or
 One sidebar panel. Pick a connection and it opens with **Tables** and **Query** tabs over one results grid.
 
 - **Finds your databases.** For the focused workspace it reads `.env`, `.env.local`, `.env.development` and `.env.development.local` for URL-valued keys (`DATABASE_URL`, `POSTGRES_URL`, `*_DSN`, ...), and looks for SQLite files in the root, `prisma/`, `db/`, `data/` and `database/`. Switch worktrees and the list follows.
+- **Hidden hosts.** Users and hosts show as `*****` until you press 👁.
 - **Saved connections, Beekeeper style.** Postgres, MySQL, MariaDB, SQL Server, CockroachDB or SQLite; host and port or URL, *Import from URL*, SSL with *Reject unauthorized* and an optional CA certificate, ten colours and an icon per connection (each database kind has its own badge otherwise), *Test* before saving, and editing without retyping the password. Where a connection points, password included, lives in Orca's encrypted secrets; the panels never see a password.
 - **SSH tunnels.** Reach a database through SSH (agent and default keys, a key file, or a password), optionally hopping through a bastion first.
 - **Read-only by default.** Postgres, CockroachDB, MySQL and MariaDB statements run in read-only transactions and SQLite files open read-only. SQL Server has no read-only transactions, so without *Allow writes* it runs only SELECT and WITH, always rolled back. Turn on *Allow writes* to change data. A connection in *Read-only mode* refuses writes whatever that switch says.
