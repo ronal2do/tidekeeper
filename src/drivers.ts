@@ -43,8 +43,17 @@ export function quoteIdent(name: string): string {
 
 // ---- Postgres --------------------------------------------------------------------------------
 
+// `date` and `timestamp` (no zone) carry no instant: pg would read them as local midnight and
+// toCell would shift them to UTC, so a 2026-09-27 date showed as 2026-09-26T22:00Z. Keep their text.
+const PG_DATE = 1082
+const PG_TIMESTAMP = 1114
+const pgTypes = {
+  getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
+    oid === PG_DATE || oid === PG_TIMESTAMP ? (value: string) => value : pg.types.getTypeParser(oid, format)) as typeof pg.types.getTypeParser
+}
+
 async function withPg<T>(url: string, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 8000 })
+  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 8000, types: pgTypes })
   await client.connect()
   try {
     return await fn(client)
