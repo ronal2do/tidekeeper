@@ -6,6 +6,7 @@ import type { Cell, ConnColor, Connection, ConnectionForm, QueryResult, RowEdit,
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
 import { showErd } from './erd'
+import { isRevealed, loadReveal, setReveal, shownDetail } from './mask'
 import { savedQueries } from './library'
 import { showSearch, type SearchItem } from './search'
 import { structureEditor, tableCreator, type SchemaContext } from './schema-editor'
@@ -150,6 +151,25 @@ async function loadListing(): Promise<void> {
   }
 }
 
+/** Shows or hides users and hosts everywhere; hidden until pressed, and remembered. */
+function revealButton(): HTMLElement {
+  const on = isRevealed()
+  return h(
+    'button',
+    {
+      class: `icon reveal${on ? ' on' : ''}`,
+      title: on ? 'Hide users and hosts' : 'Show users and hosts',
+      'aria-pressed': String(on),
+      onclick: async () => {
+        await setReveal(!isRevealed())
+        renderConnections()
+        renderHead()
+      }
+    },
+    '👁'
+  )
+}
+
 function badge(text: string, color: Connection['color'] | 'none' = 'none'): HTMLElement {
   return h('span', { class: `badge ${colorClass({ color: color === 'none' ? undefined : color })}` }, text)
 }
@@ -169,7 +189,7 @@ function connectionRow(conn: Connection): HTMLElement {
     {
       class: `conn${conn.id === currentId ? ' current' : ''}`,
       disabled: Boolean(conn.unsupported),
-      title: conn.unsupported ?? conn.detail,
+      title: conn.unsupported ?? shownDetail(conn),
       onclick: () => select(conn)
     },
     connIcon(conn),
@@ -177,7 +197,7 @@ function connectionRow(conn: Connection): HTMLElement {
       'span',
       { class: 'conn-text' },
       h('span', { class: 'conn-name' }, conn.name),
-      h('span', { class: 'conn-detail' }, [conn.readOnly ? 'read-only' : '', conn.detail, conn.unsupported ?? ''].filter(Boolean).join(' · '))
+      h('span', { class: 'conn-detail' }, [conn.readOnly ? 'read-only' : '', shownDetail(conn), conn.unsupported ?? ''].filter(Boolean).join(' · '))
     ),
     badge(KIND_LABEL[conn.kind], conn.color ?? 'none'),
     actions
@@ -211,7 +231,7 @@ function renderConnections(): void {
       h(
         'div',
         { class: 'section' },
-        h('div', { class: 'section-title' }, l.workspace ? `In ${l.workspace.name}` : 'This workspace'),
+        h('div', { class: 'section-title with-action' }, h('span', { class: 'grow' }, l.workspace ? `In ${l.workspace.name}` : 'This workspace'), revealButton()),
         l.detected.length
           ? h('div', { class: 'list' }, ...l.detected.map(connectionRow))
           : h('p', { class: 'muted' }, l.workspace ? 'No DATABASE_URL or SQLite file here yet.' : 'Focus a workspace on this machine to find its databases.')
@@ -529,9 +549,10 @@ function renderHead(): void {
   const parts: (HTMLElement | null)[] = [
     h('button', { class: 'icon', title: 'Back to connections', onclick: back }, '←'),
     connIcon(conn),
-    h('span', { class: 'grow conn-text' }, h('strong', { class: 'conn-name' }, conn.name), h('span', { class: 'conn-detail' }, conn.detail)),
+    h('span', { class: 'grow conn-text' }, h('strong', { class: 'conn-name' }, conn.name), h('span', { class: 'conn-detail' }, shownDetail(conn))),
     conn.readOnly ? badge('read-only') : null,
     badge(KIND_LABEL[conn.kind], conn.color ?? 'none'),
+    revealButton(),
     h('button', { class: 'icon', title: 'Search (Ctrl+K)', onclick: () => showSearch(searchItems) }, '⌕'),
     h('button', { class: 'icon', title: 'Test connection', onclick: () => void testCurrent() }, '✓'),
     conn.source === 'saved' ? h('button', { class: 'icon', title: 'Edit connection', onclick: () => void editConnection(conn.id) }, '✎') : null
@@ -1255,7 +1276,7 @@ export function startApp(): void {
   orca.on('workspace.changed', reload)
   orca.plugin.on('conn.changed', reload)
   void orca.storage.get(LAST_PANE).then((p) => showPane(p === 'query' ? 'query' : 'tables'))
-  void restore()
+  void loadReveal().then(() => restore())
 
   // Ctrl+K (Cmd+K) searches everywhere.
   window.addEventListener('keydown', (e) => {
@@ -1281,7 +1302,7 @@ async function restore(): Promise<void> {
 async function searchItems(): Promise<SearchItem[]> {
   const items: SearchItem[] = all()
     .filter((c) => !c.unsupported)
-    .map((c) => ({ kind: 'connection', label: c.name, detail: c.detail, icon: connIcon(c), pick: () => select(c) }))
+    .map((c) => ({ kind: 'connection', label: c.name, detail: shownDetail(c), icon: connIcon(c), pick: () => select(c) }))
   for (const t of tables ?? []) {
     items.push({
       kind: 'table',

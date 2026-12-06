@@ -1216,3 +1216,17 @@ button.icon-pick[aria-checked='true'] {
   border-color: var(--orca-ring);
   background: var(--orca-accent);
 }
+
+/* ---- Hidden connection details ---- */
+.section-title.with-action {
+  display: flex;
+  align-items: center;
+}
+button.icon.reveal {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
+button.icon.reveal.on {
+  opacity: 1;
+  filter: none;
+}

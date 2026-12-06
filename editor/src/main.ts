@@ -16,6 +16,7 @@ import { errorBox, h, message, resultTable, type Sort } from './dom'
 import { formatDialect, mariadb, mysql, postgresql, sql as ansi, sqlite, transactsql, type DialectOptions } from 'sql-formatter'
 import { remember, saveQuery, showLibrary } from './library'
 import { copyControl, exportControl, showRowDetail } from './views'
+import { shownDetail } from './mask'
 import { statementAt } from './statements'
 
 /** The panel's views ask the SQL view to switch database or run a statement. */
@@ -90,7 +91,7 @@ async function loadConnections(): Promise<void> {
       const label = `${c.icon ? `${c.icon} ` : ''}${c.name}`
       const o = new Option(c.unsupported ? `${label} (not supported yet)` : label, c.id)
       o.disabled = Boolean(c.unsupported)
-      o.title = c.detail
+      o.title = shownDetail(c, false)
       g.append(o)
     }
     picker.append(g)
@@ -109,7 +110,7 @@ async function loadConnections(): Promise<void> {
 async function connectionChanged(remember: boolean): Promise<void> {
   const conn = current()
   runButton.disabled = !conn
-  picker.title = conn?.detail ?? ''
+  picker.title = conn ? shownDetail(conn, false) : ''
   // The worker refuses writes on a read-only connection anyway; say so before the run.
   writeBox.disabled = Boolean(conn?.readOnly)
   if (conn?.readOnly) writeBox.checked = false
