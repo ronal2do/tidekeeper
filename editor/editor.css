@@ -968,3 +968,86 @@ button.library-pick .conn-name {
   flex: 1;
   min-width: 120px;
 }
+
+/* ---- Schema diagram ---- */
+svg.erd {
+  display: block;
+  width: 100%;
+  flex: 1;
+  min-height: 260px;
+  height: max(320px, calc(100vh - 260px));
+  cursor: grab;
+  background:
+    radial-gradient(circle, color-mix(in srgb, var(--orca-muted-foreground) 25%, transparent) 1px, transparent 1px) 0 0 / 18px 18px,
+    var(--orca-background);
+  touch-action: none;
+}
+svg.erd.dragging {
+  cursor: grabbing;
+}
+.erd-box {
+  fill: var(--orca-card);
+  stroke: var(--orca-border);
+}
+.erd-head {
+  fill: color-mix(in srgb, var(--orca-primary) 16%, var(--orca-card));
+}
+.erd-table.view .erd-head {
+  fill: color-mix(in srgb, var(--orca-muted-foreground) 18%, var(--orca-card));
+}
+.erd-title {
+  fill: var(--orca-card-foreground);
+  font: 600 12px var(--orca-font-sans);
+  cursor: pointer;
+}
+.erd-title:hover {
+  text-decoration: underline;
+}
+.erd-col {
+  fill: var(--orca-card-foreground);
+  font: 11px var(--orca-font-mono);
+}
+.erd-col.pk {
+  font-weight: 700;
+}
+.erd-col.fk {
+  fill: var(--orca-primary);
+}
+.erd-type {
+  fill: var(--orca-muted-foreground);
+  font: 10px var(--orca-font-mono);
+}
+.erd-edge {
+  fill: none;
+  stroke: color-mix(in srgb, var(--orca-muted-foreground) 70%, transparent);
+  stroke-width: 1.4;
+}
+.erd-dot {
+  fill: var(--orca-muted-foreground);
+}
+svg.erd.focus .erd-table:not(.lit) {
+  opacity: 0.35;
+}
+svg.erd.focus .erd-edge:not(.lit),
+svg.erd.focus .erd-dot:not(.lit) {
+  opacity: 0.12;
+}
+.erd-edge.lit {
+  stroke: var(--orca-primary);
+  stroke-width: 2;
+}
+.erd-dot.lit {
+  fill: var(--orca-primary);
+}
+.erd-bar {
+  gap: 4px;
+}
+body.erd-full #wb-head,
+body.erd-full .tabs,
+body.erd-full .pane,
+body.erd-full #split {
+  display: none !important;
+}
+body.erd-full svg.erd {
+  height: calc(100vh - 60px);
+}

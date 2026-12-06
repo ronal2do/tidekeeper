@@ -1,5 +1,5 @@
 // The panel <-> worker contract, declared once: src/panel.tsx and src/worker.ts both read it.
-import type { Connection, ConnectionForm, QueryResult, RowEdit, SchemaChange, TableRef, TableStructure } from './types'
+import type { Connection, ConnectionForm, GraphTable, QueryResult, RowEdit, SchemaChange, TableRef, TableStructure } from './types'
 
 declare module 'orca' {
   interface PluginRequests {
@@ -45,6 +45,8 @@ declare module 'orca' {
     }
     /** A page of a SELECT's result with whole values, for exporting it. */
     'query.page': { input: { id: string; sql: string; limit: number; offset: number }; output: QueryResult }
+    /** Tables with their columns and foreign keys, for the ERD; at most 80. */
+    'schema.graph': { input: { id: string }; output: { tables: GraphTable[]; truncated: boolean; total: number } }
     'table.structure': { input: { id: string; schema: string; table: string }; output: TableStructure }
     /** Applies staged edits in one transaction, or with `dryRun` only answers them as SQL. */
     'table.apply': {

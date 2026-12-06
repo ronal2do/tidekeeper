@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { discover, resolveWorkspaceUrl, withReason, kindOf } from './discover'
-import { applyEdits, changeSchema, importRows, listColumns, listTables, previewTable, queryPage, runQuery, tableStructure, testConnection } from './drivers'
+import { applyEdits, changeSchema, importRows, schemaGraph, listColumns, listTables, previewTable, queryPage, runQuery, tableStructure, testConnection } from './drivers'
 import { describe, formFromTarget, formFromUrl, parseSecret, targetFromForm } from './forms'
 import type { Connection, ConnectionForm, Target } from './types'
 
@@ -140,6 +140,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   )
 
   orca.panels.handle('query.page', async ({ id, sql, limit, offset }) => queryPage(await targetFor(orca, id), sql, limit, offset))
+
+  orca.panels.handle('schema.graph', async ({ id }) => schemaGraph(await targetFor(orca, id)))
 
   orca.panels.handle('table.structure', async ({ id, schema, table }) => tableStructure(await targetFor(orca, id), schema, table))
 

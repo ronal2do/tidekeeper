@@ -60,6 +60,15 @@ export type SchemaChange =
   | { op: 'truncate' }
   | { op: 'dropTable' }
 
+/** One table in the ERD: its columns (key first) and the keys pointing elsewhere. */
+export interface GraphTable {
+  schema: string
+  name: string
+  kind: 'table' | 'view'
+  columns: { name: string; type: string; pk: boolean }[]
+  foreignKeys: Pick<ForeignKey, 'name' | 'columns' | 'refSchema' | 'refTable' | 'refColumns'>[]
+}
+
 export interface TableStructure {
   columns: { name: string; type: string; nullable: boolean; default: string | null; pk: boolean }[]
   indexes: { name: string; unique: boolean; definition: string }[]

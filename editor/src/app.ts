@@ -5,6 +5,7 @@ import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
 import type { Cell, Connection, ConnectionForm, QueryResult, RowEdit, TableRef, TableStructure, Tone } from '../../src/types'
 import { appendRows, errorBox, fillCell, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
+import { showErd } from './erd'
 import { structureEditor, tableCreator, type SchemaContext } from './schema-editor'
 import { closeRowDetail, copyControl, exportControl, showRowDetail } from './views'
 import type { ConnectionEvent } from './main'
@@ -534,7 +535,19 @@ function renderTables(): void {
     },
     '+ Table'
   )
-  pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter inline' }, search, create), list)
+  const diagram = h(
+    'button',
+    {
+      title: 'Diagram of the tables and their foreign keys',
+      onclick: () =>
+        void showErd($('results'), current()!.id, (schema, name) => {
+          const ref = tables?.find((x) => x.schema === schema && x.name === name)
+          if (ref) void preview(ref)
+        })
+    },
+    'Diagram'
+  )
+  pane.replaceChildren(...(tablesError ? [errorBox(tablesError)] : []), h('div', { class: 'pad-x filter inline' }, search, diagram, create), list)
 }
 
 /** Where new tables go and what to show once schema changes ran. */

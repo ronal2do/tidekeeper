@@ -3,7 +3,7 @@
 import type { Dialect, PreviewOptions, RunOptions } from './dialects/common'
 import { withTunnel } from './tunnel'
 import { ddlFor } from './ddl'
-import type { DbKind, RowEdit, SchemaChange, Target } from './types'
+import type { DbKind, GraphTable, RowEdit, SchemaChange, Target } from './types'
 
 export type { ColumnMap, PreviewOptions, RunOptions } from './dialects/common'
 
@@ -49,3 +49,31 @@ export const changeSchema = async (t: Target, schema: string, table: string, cha
   const { ran } = await using(t, (d, x) => d.ddl(x, statements))
   return { statements, ran }
 }
+
+/** The ERD's tables, at most `max` of them, each read through the same tunnel, four at a time. */
+export const schemaGraph = (t: Target, max = 80) =>
+  using(t, async (d, x) => {
+    const all = await d.tables(x)
+    const picked = all.slice(0, max)
+    const out: GraphTable[] = new Array(picked.length)
+    let next = 0
+    const worker = async () => {
+      while (next < picked.length) {
+        const i = next++
+        const ref = picked[i]
+        try {
+          const s = await d.structure(x, ref.schema, ref.name)
+          out[i] = {
+            ...ref,
+            columns: s.columns.map((c) => ({ name: c.name, type: c.type, pk: c.pk })),
+            foreignKeys: s.foreignKeys.map(({ name, columns, refSchema, refTable, refColumns }) => ({ name, columns, refSchema, refTable, refColumns }))
+          }
+        } catch {
+          // A table the account cannot describe still shows, without columns.
+          out[i] = { ...ref, columns: [], foreignKeys: [] }
+        }
+      }
+    }
+    await Promise.all([worker(), worker(), worker(), worker()])
+    return { tables: out, truncated: all.length > picked.length, total: all.length }
+  })
