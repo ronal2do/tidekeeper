@@ -4,11 +4,21 @@
   "type": "module",
   "scripts": {
     "vendor": "esbuild vendor/drivers.src.mjs --bundle --platform=node --format=esm --target=node20 --external:pg-native --outfile=vendor/drivers.mjs --banner:js=\"import { createRequire as __tkCreateRequire } from 'node:module'; const require = __tkCreateRequire(import.meta.url);\"",
-    "typecheck": "tsc -p ."
+    "typecheck": "tsc -p .",
+    "editor": "esbuild editor/src/main.ts --bundle --format=esm --target=es2022 --minify --outfile=editor/dist/editor.js",
+    "build": "npm run vendor && npm run editor"
   },
   "devDependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/lang-sql": "^6.10.0",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.2",
+    "@lezer/highlight": "^1.2.5",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
+    "codemirror": "^6.0.2",
     "esbuild": "^0.25.12",
     "pg": "^8.23.1",
     "typescript": "^5.9.3"

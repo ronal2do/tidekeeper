@@ -52,8 +52,17 @@ const pgTypes = {
     oid === PG_DATE || oid === PG_TIMESTAMP ? (value: string) => value : pg.types.getTypeParser(oid, format)) as typeof pg.types.getTypeParser
 }
 
+/**
+ * pg already treats sslmode prefer/require/verify-ca as verify-full and warns that v9 will
+ * weaken them to libpq's meaning. Say verify-full outright: same check today, no warning, and
+ * no silent downgrade later.
+ */
+export function strictSsl(url: string): string {
+  return url.replace(/([?&]sslmode=)(prefer|require|verify-ca)(?=&|$)/i, '$1verify-full')
+}
+
 async function withPg<T>(url: string, fn: (client: InstanceType<typeof pg.Client>) => Promise<T>): Promise<T> {
-  const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 8000, types: pgTypes })
+  const client = new pg.Client({ connectionString: strictSsl(url), connectionTimeoutMillis: 8000, types: pgTypes })
   await client.connect()
   try {
     return await fn(client)
@@ -128,6 +137,28 @@ async function pgTables(url: string): Promise<TableRef[]> {
   })
 }
 
+/** Column names per table, keyed `table` in the default schema and `schema.table` elsewhere. */
+export type ColumnMap = Record<string, string[]>
+
+function addColumn(map: ColumnMap, schema: string, defaultSchema: string, table: string, column: string): void {
+  const key = schema === defaultSchema ? table : `${schema}.${table}`
+  ;(map[key] ??= []).push(column)
+}
+
+async function pgColumns(url: string): Promise<ColumnMap> {
+  return withPg(url, async (client) => {
+    const res = await client.query<{ s: string; t: string; c: string }>(
+      `SELECT table_schema AS s, table_name AS t, column_name AS c
+         FROM information_schema.columns
+        WHERE table_schema NOT IN ('pg_catalog', 'information_schema')
+        ORDER BY table_schema, table_name, ordinal_position`
+    )
+    const map: ColumnMap = {}
+    for (const r of res.rows) addColumn(map, r.s, 'public', r.t, r.c)
+    return map
+  })
+}
+
 // ---- SQLite ----------------------------------------------------------------------------------
 
 type SqliteStatement = {
@@ -199,6 +230,18 @@ async function sqliteTables(url: string): Promise<TableRef[]> {
   return res.rows.map(([name, type]) => ({ schema: 'main', name: String(name), kind: type === 'view' ? 'view' : 'table' }))
 }
 
+async function sqliteColumns(url: string): Promise<ColumnMap> {
+  const res = await sqliteRun(
+    url,
+    `SELECT m.name, p.name FROM sqlite_master m JOIN pragma_table_info(m.name) p
+      WHERE m.type IN ('table', 'view') AND m.name NOT LIKE 'sqlite_%' ORDER BY m.name, p.cid`,
+    { limit: MAX_LIMIT }
+  )
+  const map: ColumnMap = {}
+  for (const [t, c] of res.rows) addColumn(map, 'main', 'main', String(t), String(c))
+  return map
+}
+
 // ---- Dispatch --------------------------------------------------------------------------------
 
 function unsupported(url: string): never {
@@ -216,6 +259,13 @@ export function listTables(url: string): Promise<TableRef[]> {
   const kind = kindOf(url)
   if (kind === 'postgres') return pgTables(url)
   if (kind === 'sqlite') return sqliteTables(url)
+  return unsupported(url)
+}
+
+export function listColumns(url: string): Promise<ColumnMap> {
+  const kind = kindOf(url)
+  if (kind === 'postgres') return pgColumns(url)
+  if (kind === 'sqlite') return sqliteColumns(url)
   return unsupported(url)
 }
 

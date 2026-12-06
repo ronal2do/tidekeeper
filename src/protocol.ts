@@ -16,6 +16,8 @@ declare module 'orca' {
     'conn.remove': { input: { id: string }; output: { ok: true } }
     'conn.test': { input: { id: string }; output: { ok: boolean; message: string; ms: number } }
     'schema.tables': { input: { id: string }; output: { tables: TableRef[] } }
+    /** Column names per table (`table`, or `schema.table` outside the default schema), for autocomplete. */
+    'schema.columns': { input: { id: string }; output: { columns: Record<string, string[]> } }
     /** Runs one statement. Reads run read-only unless `allowWrite`; a write without it is refused. */
     'query.run': {
       input: { id: string; sql: string; limit?: number; allowWrite?: boolean }

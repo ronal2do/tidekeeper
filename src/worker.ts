@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto'
 import type { OrcaWorkerApi } from 'orca/worker'
 import { discover, kindOf, redact, resolveWorkspaceUrl, withReason } from './discover'
-import { listTables, previewTable, runQuery, testConnection } from './drivers'
+import { listColumns, listTables, previewTable, runQuery, testConnection } from './drivers'
 import type { Connection } from './types'
 
 const SAVED = 'connections'
@@ -84,6 +84,8 @@ export default function activate(orca: OrcaWorkerApi): void {
   })
 
   orca.panels.handle('schema.tables', async ({ id }) => ({ tables: await listTables(await urlFor(orca, id)) }))
+
+  orca.panels.handle('schema.columns', async ({ id }) => ({ columns: await listColumns(await urlFor(orca, id)) }))
 
   orca.panels.handle('query.run', async ({ id, sql, limit, allowWrite }) =>
     runQuery(await urlFor(orca, id), sql, { limit, allowWrite })
