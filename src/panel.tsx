@@ -19,12 +19,8 @@ import {
   set,
   Spinner,
   Stack,
-  Switch,
-  Tab,
   Table,
-  Tabs,
   Text,
-  Textarea,
   type PanelContext,
   type TableColumn,
   type TableRow
@@ -45,11 +41,8 @@ const listing = atom<Listing | null>(null)
 const listError = atom<string | null>(null)
 /** The open connection, per workspace: a detected one only exists in its own workspace. */
 const selectedId = atom<string | null>('selected', null, { persist: 'workspace' })
-const tab = atom('tab', 'tables', { persist: 'plugin' })
 const tables = atom<TableRef[] | null>(null)
 const tableFilter = atom('')
-const sql = atom('sql', 'SELECT 1', { persist: 'workspace' })
-const allowWrite = atom(false)
 const shown = atom<Shown | null>(null)
 const running = atom(false)
 const runError = atom<string | null>(null)
@@ -104,26 +97,6 @@ function close(): void {
   set(shown, null)
   set(runError, null)
   set(testResult, null)
-}
-
-async function runSql(): Promise<void> {
-  const conn = read(selected)
-  const text = read(sql).trim()
-  if (!conn || !text || read(running)) return
-  set(running, true)
-  set(runError, null)
-  try {
-    const result = await plugin.request(
-      'query.run',
-      { id: conn.id, sql: text, limit: PAGE, allowWrite: read(allowWrite) },
-      { timeoutMs: 90_000 }
-    )
-    set(shown, { title: 'Query', result })
-  } catch (error) {
-    set(runError, message(error))
-  } finally {
-    set(running, false)
-  }
 }
 
 async function preview(ref: TableRef, offset = 0): Promise<void> {
@@ -315,27 +288,6 @@ function TablesTab({ conn }: { conn: Connection }) {
   )
 }
 
-function QueryTab() {
-  return (
-    <Stack gap="sm">
-      <Textarea
-        label="SQL"
-        labelHidden
-        rows={6}
-        value={read(sql)}
-        onChange={(v) => set(sql, v)}
-        onSubmit={runSql}
-      />
-      <Row justify="between">
-        <Switch label="Allow writes" checked={read(allowWrite)} onChange={(v) => set(allowWrite, v)} />
-        <Button icon="play" disabled={read(running)} onPress={runSql}>
-          Run
-        </Button>
-      </Row>
-    </Stack>
-  )
-}
-
 function Results() {
   const s = read(shown)
   const err = read(runError)
@@ -413,14 +365,10 @@ function Workbench({ conn }: { conn: Connection }) {
           {test.message}
         </Text>
       ) : null}
-      <Tabs label="Browse or query" value={read(tab)} onChange={(v) => set(tab, v)}>
-        <Tab value="tables" label="Tables" icon="layers">
-          <TablesTab conn={conn} />
-        </Tab>
-        <Tab value="query" label="Query" icon="code">
-          <QueryTab />
-        </Tab>
-      </Tabs>
+      <TablesTab conn={conn} />
+      <Text muted size="xs">
+        Write SQL with highlighting in the Tidekeeper SQL panel, or in any .sql file.
+      </Text>
       <Results />
     </Stack>
   )

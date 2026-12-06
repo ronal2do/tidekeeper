@@ -211,3 +211,22 @@ td.null {
   color: var(--orca-muted-foreground);
   font-style: italic;
 }
+
+/* The sidebar panel: narrow, so the bar stacks and the editor gets less height. */
+body.panel {
+  --editor-height: 38%;
+}
+body.panel .bar {
+  padding: 8px;
+}
+body.panel select {
+  flex: 1 1 100%;
+  max-width: none;
+}
+body.panel kbd {
+  display: none;
+}
+body.panel #status {
+  flex-basis: 100%;
+  order: 10;
+}

@@ -14,6 +14,8 @@ import { statementAt } from './statements'
 
 const LIMIT = 200
 const LAST_CONNECTION = 'editor.connection'
+const PANEL_DRAFT = 'panel.sql'
+const PANEL_TEMPLATE = '-- Ctrl+Enter runs the statement under the cursor.\nSELECT 1;\n'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const picker = $<HTMLSelectElement>('conn')
@@ -185,7 +187,34 @@ async function exportCsv(): Promise<void> {
 
 // ---- Editor -----------------------------------------------------------------------------------
 
-const doc = await orca.document!.session<string>()
+type TextSource = {
+  readonly value: string
+  readonly readOnly: boolean
+  change(text: string): void
+  onReplace(handler: (text: string) => void): unknown
+}
+
+/** The open .sql file in an editor tab; in the sidebar panel, a draft kept in storage. */
+async function openSource(): Promise<TextSource> {
+  if (orca.document) {
+    const session = await orca.document.session<string>()
+    orca.on('editor.flush', () => session.flush())
+    return session
+  }
+  const saved = await orca.storage.get(PANEL_DRAFT)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    value: typeof saved === 'string' ? saved : PANEL_TEMPLATE,
+    readOnly: false,
+    change(text) {
+      clearTimeout(timer)
+      timer = setTimeout(() => void orca.storage.set(PANEL_DRAFT, text), 400)
+    },
+    onReplace() {}
+  }
+}
+
+const doc = await openSource()
 // Set while applying an outside write, so it is not echoed back as an edit.
 let applyingOutside = false
 
@@ -212,8 +241,6 @@ doc.onReplace((text) => {
   view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
   applyingOutside = false
 })
-
-orca.on('editor.flush', () => doc.flush())
 
 picker.addEventListener('change', () => void connectionChanged(true))
 runButton.addEventListener('click', () => void run())

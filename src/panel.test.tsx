@@ -29,10 +29,6 @@ function host() {
         ms: 3,
         command: 'SELECT'
       }),
-      'query.run': ({ sql }) => {
-        if (/delete/i.test(sql)) throw new Error('attempt to write a readonly database (turn on "Allow writes" to run it)')
-        return { columns: ['n'], rows: [[42]], rowCount: 1, truncated: false, ms: 1, command: 'SELECT' }
-      }
     }
   })
 }
@@ -47,23 +43,8 @@ test('lists workspace databases, opens one and previews a table', async () => {
 
   await view.selectRows({ label: 'Tables' }, ['main.pods'])
   assert.deepEqual(view.rowsOf({ label: 'Rows of pods' }), ['0', '1'])
+  assert.ok(view.find({ text: /Tidekeeper SQL panel/ }))
   assert.deepEqual(view.errors, [])
   assert.deepEqual(view.refusals, [])
-  await view.unmount()
-})
-
-test('runs a query and shows a refused write', async () => {
-  const view = await mount(panel, { host: host() })
-  await view.press({ label: 'DATABASE_URL (.env)' })
-  await view.select({ label: 'Browse or query' }, 'query')
-
-  await view.type({ label: 'SQL' }, 'SELECT 42 AS n', { replace: true })
-  await view.press({ text: 'Run' })
-  assert.deepEqual(view.rowsOf({ label: 'Rows of Query' }), ['0'])
-
-  await view.type({ label: 'SQL' }, 'DELETE FROM pods', { replace: true })
-  await view.press({ text: 'Run' })
-  assert.ok(view.find({ label: 'The database refused it' }))
-  assert.deepEqual(view.errors, [])
   await view.unmount()
 })

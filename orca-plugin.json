@@ -5,7 +5,7 @@
   "version": "0.1.0",
   "description": "Browse and query the databases your workspaces use: Postgres and SQLite, found from each worktree's .env.",
   "engines": {
-    "orca": ">=1.4.248"
+    "orca": ">=1.4.291"
   },
   "execution": "trusted-worker",
   "pluginApi": 1,
@@ -18,6 +18,14 @@
         "icon": "database",
         "entry": "src/panel.tsx",
         "ui": "components"
+      },
+      {
+        "id": "sql",
+        "title": "Tidekeeper SQL",
+        "icon": "code",
+        "entry": "editor/panel.html",
+        "ui": "html",
+        "whenHidden": "keep"
       }
     ],
     "customEditors": [
