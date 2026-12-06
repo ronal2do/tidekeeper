@@ -15,8 +15,9 @@ Tidekeeper runs its own Node worker (that's what talks to your databases), so Or
 One sidebar panel. Pick a connection and it opens with **Tables** and **Query** tabs over one results grid.
 
 - **Finds your databases.** For the focused workspace it reads `.env`, `.env.local`, `.env.development` and `.env.development.local` for URL-valued keys (`DATABASE_URL`, `POSTGRES_URL`, `*_DSN`, ...), and looks for SQLite files in the root, `prisma/`, `db/`, `data/` and `database/`. Switch worktrees and the list follows.
-- **Saved connections, Beekeeper style.** Host and port or URL, *Import from URL*, SSL with *Reject unauthorized* and an optional CA certificate, a colour label (red for production), *Test* before saving, and editing without retyping the password. Where a connection points, password included, lives in Orca's encrypted secrets; the panels never see a password.
-- **Read-only by default.** Postgres statements run inside `BEGIN READ ONLY` and SQLite files open read-only; turn on *Allow writes* to change data. A connection in *Read-only mode* refuses writes whatever that switch says.
+- **Saved connections, Beekeeper style.** Postgres, MySQL, MariaDB, SQL Server, CockroachDB or SQLite; host and port or URL, *Import from URL*, SSL with *Reject unauthorized* and an optional CA certificate, a colour label (red for production), *Test* before saving, and editing without retyping the password. Where a connection points, password included, lives in Orca's encrypted secrets; the panels never see a password.
+- **SSH tunnels.** Reach a database through SSH (agent and default keys, a key file, or a password), optionally hopping through a bastion first.
+- **Read-only by default.** Postgres, CockroachDB, MySQL and MariaDB statements run in read-only transactions and SQLite files open read-only. SQL Server has no read-only transactions, so without *Allow writes* it runs only SELECT and WITH, always rolled back. Turn on *Allow writes* to change data. A connection in *Read-only mode* refuses writes whatever that switch says.
 - **Tables.** Filter the tables of the picked database and open one: its rows page by page, a `WHERE` filter, sorting by any column (in the database, not just the loaded page), or send `SELECT * … LIMIT 100` to the Query tab.
 - **Row detail.** Click a row for every field, JSON pretty-printed, with Copy per value and Copy as JSON.
 - **Structure.** Columns with types, nullability, defaults and the primary key; indexes; foreign keys; and the DDL (rebuilt from the catalog on Postgres).
@@ -25,12 +26,20 @@ One sidebar panel. Pick a connection and it opens with **Tables** and **Query** 
 - **SQL with highlighting.** The Query tab and every `.sql` file open in a CodeMirror editor with table and column autocomplete for the picked database. Ctrl+Enter runs the statement under the cursor (or the selection) into a results grid you can sort and open rows from. In a `.sql` tab, switch to *Source* for Orca's own editor; *New SQL query (Tidekeeper)* in the + menu starts one.
 - **Big tables stay cheap.** Postgres reads go through a cursor that fetches one page at a time; *Load more* under a table preview fetches the next.
 
-Supported today: **Postgres** (bundled [`pg`](https://node-postgres.com)) and **SQLite** (Node's built-in `node:sqlite`). MySQL URLs are detected and marked as not yet supported.
+| Database | Driver | Tested against |
+| --- | --- | --- |
+| Postgres | [`pg`](https://node-postgres.com) | Neon (Postgres 18), PGlite |
+| CockroachDB | `pg` | CockroachDB 24.3 |
+| MySQL, MariaDB | [`mysql2`](https://sidorares.github.io/node-mysql2/) | MariaDB 11.4 |
+| SQL Server, Azure SQL | [`mssql`](https://github.com/tediousjs/node-mssql) | not yet against a live server |
+| SQLite | Node's built-in `node:sqlite` | SQLite 3.54 |
+
+Each driver is bundled on its own in `vendor/` and loads the first time a connection needs it.
 
 ## Roadmap
 
-- SSH tunnel and bastion host
-- More databases: CockroachDB, MySQL and MariaDB, SQL Server
+- A live SQL Server test, and Oracle MySQL alongside MariaDB
+- Redis and other non-SQL stores
 
 ## Layout
 
@@ -39,19 +48,20 @@ Supported today: **Postgres** (bundled [`pg`](https://node-postgres.com)) and **
 | `src/worker.ts` | The worker: answers the panels, keeps saved connections |
 | `src/discover.ts` | `.env` parsing and SQLite file discovery |
 | `src/forms.ts`, `src/form-defaults.ts` | The connection form ↔ what the worker connects to |
-| `src/drivers.ts` | Runs statements on Postgres and SQLite; table pages and query pages |
-| `src/structure.ts`, `src/importer.ts` | Table structure and DDL; batched, transactional inserts |
+| `src/drivers.ts` | Picks the dialect for a database and runs it through its SSH tunnel |
+| `src/dialects/` | One module per database: queries, table pages, structure and DDL, transactional inserts |
+| `src/tunnel.ts` | SSH tunnels and bastion hops |
 | `src/protocol.ts`, `src/types.ts` | The panel ↔ worker contract |
 | `editor/panel.html`, `editor/src/app.ts` | The Tidekeeper panel: connections (list and form), and the Tables and Query tabs a connection opens into |
 | `editor/index.html`, `editor/src/main.ts` | The SQL editor: the panel's Query tab and every `.sql` tab; bundled with CodeMirror into `dist/editor.js` |
 | `editor/src/formats.ts`, `editor/src/views.ts` | CSV/JSON/SQL export and CSV/JSON import parsing; the row detail drawer and export control |
-| `vendor/drivers.mjs` | `pg`, bundled: Orca loads plugins without `node_modules` |
+| `vendor/*.mjs` | `pg`, `mysql2`, `mssql` and `ssh2`, bundled one per file by `npm run vendor`: Orca loads plugins without `node_modules` |
 
 ## Develop
 
 ```sh
 npm install              # dev tools only: esbuild, typescript, CodeMirror and pg for the bundles
-npm run build            # rebuild vendor/drivers.mjs and editor/dist/editor.js
+npm run build            # rebuild vendor/*.mjs and editor/dist/editor.js
 npx tsc -p .             # type-check
 orca plugin test .       # worker and editor tests (the worker tests use a real SQLite file)
 orca plugin dev watch .  # loads this folder into Orca; asks you to approve its access first

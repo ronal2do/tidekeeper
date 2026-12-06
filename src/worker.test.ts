@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, assert, mockHost, mountWorker, test } from 'orca/testing'
 import { parseEnv, redact } from './discover'
-import { emptyForm, formFromUrl } from './forms'
+import { describe as describeTarget, emptyForm, formFromTarget, formFromUrl, targetFromForm } from './forms'
 import * as main from './worker'
 
 let dir = ''
@@ -221,4 +221,33 @@ test('imports a batch in one transaction, or none of it', async () => {
   const count = await worker.request('query.run', { id, sql: 'SELECT count(*), sum(name = \'M2\') FROM pods' })
   assert.deepEqual(count.rows[0], [5, 0])
   await worker.deactivate()
+})
+
+test('imports MySQL, CockroachDB and SQL Server URLs', () => {
+  assert.deepEqual(formFromUrl('mysql://app:pw@db.local/shop?ssl-mode=REQUIRED'), {
+    kind: 'mysql', mode: 'host', host: 'db.local', port: '3306', user: 'app', password: 'pw', database: 'shop', ssl: true, rejectUnauthorized: false
+  })
+  assert.equal(formFromUrl('cockroachdb://root@crdb:26257/defaultdb?sslmode=verify-full').kind, 'cockroach')
+  assert.deepEqual(formFromUrl('sqlserver://sql.local:1433;database=erp;user=sa;password={p;w};encrypt=true;trustServerCertificate=true'), {
+    kind: 'mssql', mode: 'host', host: 'sql.local', port: '1433', user: 'sa', password: 'p;w', database: 'erp', ssl: true, rejectUnauthorized: false
+  })
+})
+
+test('builds an SSH tunnel with a bastion, and keeps saved SSH passwords on edit', () => {
+  const form = {
+    ...emptyForm(), kind: 'mysql' as const, host: 'localhost', port: '3306', user: 'app', password: 'pw',
+    ssh: true, sshHost: 'db-box', sshUser: 'ubuntu', sshAuth: 'password' as const, sshPassword: 'ssh-pw',
+    bastion: true, bastionHost: 'jump', bastionUser: 'ops', bastionAuth: 'key' as const, bastionKeyPath: '~/.ssh/jump'
+  }
+  const t = targetFromForm(form)
+  assert.deepEqual(t.ssh, {
+    host: 'db-box', port: 22, user: 'ubuntu', auth: 'password', password: 'ssh-pw',
+    bastion: { host: 'jump', port: 22, user: 'ops', auth: 'key', keyPath: '~/.ssh/jump' }
+  })
+  assert.equal(describeTarget(t), 'app@localhost:3306/ · via jump → db-box')
+  const back = formFromTarget({ id: 'saved:1', name: 'x', kind: 'mysql', detail: '', source: 'saved' }, t)
+  assert.equal(back.sshPassword, '')
+  assert.equal(targetFromForm(back, t).ssh?.password, 'ssh-pw')
+  assert.throws(() => targetFromForm({ ...form, mode: 'url', url: 'mysql://a@b/c' }), /Host and port/)
+  assert.throws(() => targetFromForm({ ...form, kind: 'mssql', mode: 'url', url: 'mysql://a@b/c', ssh: false }), /SQL Server URL starting with sqlserver/)
 })

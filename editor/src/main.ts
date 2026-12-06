@@ -3,7 +3,7 @@
 // which talk to it through window events. Statements run in the plugin's worker; this frame
 // has no network of its own. Bundled with CodeMirror into editor/dist/editor.js.
 import { autocompletion } from '@codemirror/autocomplete'
-import { PostgreSQL, SQLite, sql, type SQLConfig } from '@codemirror/lang-sql'
+import { MariaSQL, MSSQL, MySQL, PostgreSQL, SQLite, sql, type SQLConfig, type SQLDialect } from '@codemirror/lang-sql'
 import { syntaxHighlighting } from '@codemirror/language'
 import { Compartment, EditorSelection, Prec } from '@codemirror/state'
 import { EditorView, keymap } from '@codemirror/view'
@@ -20,6 +20,17 @@ export type SelectEvent = CustomEvent<{ id: string }>
 export type RunEvent = CustomEvent<{ sql: string }>
 /** The SQL view tells the other views which database it is on. */
 export type ConnectionEvent = CustomEvent<{ id: string | null }>
+
+/** Highlighting and keywords for each database. */
+const DIALECTS: Partial<Record<Connection['kind'], SQLDialect>> = {
+  postgres: PostgreSQL,
+  cockroach: PostgreSQL,
+  mysql: MySQL,
+  mariadb: MariaSQL,
+  mssql: MSSQL,
+  sqlite: SQLite
+}
+const DEFAULT_SCHEMA: Partial<Record<Connection['kind'], string>> = { postgres: 'public', cockroach: 'public', mssql: 'dbo', sqlite: 'main' }
 
 const isPanel = document.body.classList.contains('panel')
 
@@ -101,14 +112,14 @@ async function connectionChanged(remember: boolean): Promise<void> {
     : 'Off: statements run read-only and writes are refused'
   if (remember && conn) await orca.storage.set(LAST_CONNECTION, conn.id)
   window.dispatchEvent(new CustomEvent('tk:connection', { detail: { id: conn?.id ?? null } }))
-  const config: SQLConfig = { dialect: conn?.kind === 'sqlite' ? SQLite : PostgreSQL, upperCaseKeywords: false }
+  const config: SQLConfig = { dialect: DIALECTS[conn?.kind ?? 'postgres'] ?? PostgreSQL, upperCaseKeywords: false }
   view.dispatch({ effects: language.reconfigure(sql(config)) })
   if (!conn) return
   try {
     const { columns } = await orca.plugin.request('schema.columns', { id: conn.id })
     if (current()?.id !== conn.id) return
     view.dispatch({
-      effects: language.reconfigure(sql({ ...config, schema: columns, defaultSchema: conn.kind === 'sqlite' ? 'main' : 'public' }))
+      effects: language.reconfigure(sql({ ...config, schema: columns, defaultSchema: DEFAULT_SCHEMA[conn.kind] }))
     })
   } catch {
     // Autocomplete without table names is still an editor; the run reports the real error.

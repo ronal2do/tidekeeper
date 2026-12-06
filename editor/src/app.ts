@@ -1,7 +1,7 @@
 // The Tidekeeper panel: the Connections view (list and the Beekeeper-style form), and the
 // workbench a connection opens into, with Tables and Query tabs over one shared results grid.
 // The Query tab's editor lives in main.ts; the two talk through `tk:*` window events.
-import { emptyForm } from '../../src/form-defaults'
+import { DEFAULT_PORTS, emptyForm } from '../../src/form-defaults'
 import type { Connection, ConnectionForm, QueryResult, TableRef, TableStructure, Tone } from '../../src/types'
 import { appendRows, errorBox, h, message, resultTable, type Sort } from './dom'
 import { autoMap, parseCsv, parseJsonRows, type Parsed } from './formats'
@@ -15,6 +15,23 @@ type Listing = { saved: Connection[]; detected: Connection[]; workspace: { name:
 const PAGE = 100
 const LAST_PANE = 'panel.pane'
 
+const URL_EXAMPLES: Record<ConnectionForm['kind'], string> = {
+  postgres: 'postgresql://user:pass@host/db?sslmode=require',
+  cockroach: 'postgresql://user:pass@host:26257/defaultdb?sslmode=verify-full',
+  mysql: 'mysql://user:pass@host:3306/db',
+  mariadb: 'mariadb://user:pass@host:3306/db',
+  mssql: 'sqlserver://host:1433;database=db;user=sa;password=…;encrypt=true',
+  sqlite: ''
+}
+const DATABASE_HINTS: Record<ConnectionForm['kind'], string> = {
+  postgres: 'postgres',
+  cockroach: 'defaultdb',
+  mysql: 'optional',
+  mariadb: 'optional',
+  mssql: 'master',
+  sqlite: ''
+}
+
 const COLORS: { value: Tone | 'none'; label: string }[] = [
   { value: 'none', label: 'None' },
   { value: 'accent', label: 'Blue' },
@@ -25,10 +42,10 @@ const COLORS: { value: Tone | 'none'; label: string }[] = [
 const TYPES = [
   { value: 'postgres', label: 'Postgres' },
   { value: 'sqlite', label: 'SQLite' },
-  { value: 'mysql', label: 'MySQL (coming)', disabled: true },
-  { value: 'mariadb', label: 'MariaDB (coming)', disabled: true },
-  { value: 'cockroach', label: 'CockroachDB (coming)', disabled: true },
-  { value: 'sqlserver', label: 'SQL Server (coming)', disabled: true }
+  { value: 'mysql', label: 'MySQL' },
+  { value: 'mariadb', label: 'MariaDB' },
+  { value: 'mssql', label: 'SQL Server' },
+  { value: 'cockroach', label: 'CockroachDB' }
 ]
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement
@@ -213,7 +230,10 @@ function openForm(editing: Editing): void {
   const choice = (key: keyof ConnectionForm, options: { value: string; label: string; disabled?: boolean }[]) => {
     const el = h('select', {
       onchange: (e: Event) => {
-        ;(f as Record<string, unknown>)[key] = (e.target as HTMLSelectElement).value
+        const value = (e.target as HTMLSelectElement).value
+        // A port still at the old type's default follows the new type.
+        if (key === 'kind' && Object.values(DEFAULT_PORTS).includes(f.port)) f.port = DEFAULT_PORTS[value as ConnectionForm['kind']]
+        ;(f as Record<string, unknown>)[key] = value
         draw()
       }
     })
@@ -263,10 +283,50 @@ function openForm(editing: Editing): void {
     }
   }
 
+  /** One SSH server's fields; `prefix` is ssh or bastion. */
+  function hopFields(prefix: 'ssh' | 'bastion', what: string): HTMLElement {
+    const k = (name: string) => `${prefix}${name}` as keyof ConnectionForm
+    const auth = f[k('Auth')] as string
+    return h(
+      'div',
+      { class: 'stack' },
+      h('div', { class: 'two' }, field(`${what} host`, input(k('Host'), { placeholder: 'bastion.example.com' })), field('Port', input(k('Port'), { inputMode: 'numeric' }))),
+      field(`${what} user`, input(k('User'), { placeholder: 'ubuntu' })),
+      field(
+        'Authentication',
+        choice(k('Auth'), [
+          { value: 'auto', label: 'Automatic: agent, then default key' },
+          { value: 'key', label: 'Private key file' },
+          { value: 'password', label: 'Password' }
+        ])
+      ),
+      auth === 'password' ? field('SSH password', input(k('Password'), { type: 'password', placeholder: keep })) : null,
+      auth === 'key' ? field('Private key file', input(k('KeyPath'), { placeholder: '~/.ssh/id_ed25519' })) : null,
+      auth === 'key' && prefix === 'ssh' ? field('Key passphrase (optional)', input('sshPassphrase', { type: 'password', placeholder: keep })) : null
+    )
+  }
+
+  function sshSection(): HTMLElement {
+    return h(
+      'details',
+      { class: 'box', open: f.ssh },
+      h('summary', {}, 'SSH tunnel', h('span', { class: 'muted' }, f.ssh ? ` · via ${f.bastion ? `${f.bastionHost || 'bastion'} → ` : ''}${f.sshHost || 'SSH host'}` : ' · off')),
+      h(
+        'div',
+        { class: 'stack' },
+        check('ssh', 'Connect through SSH', 'The database host and port above are as the SSH server sees them, often localhost.'),
+        f.ssh ? hopFields('ssh', 'SSH') : null,
+        f.ssh ? check('bastion', 'Hop through a bastion host first') : null,
+        f.ssh && f.bastion ? hopFields('bastion', 'Bastion') : null
+      )
+    )
+  }
+
   function draw(): void {
-    const urlBox = h('input', { type: 'password', placeholder: 'postgresql://user:pass@host/db?sslmode=require' })
-    const postgres =
-      f.kind === 'postgres'
+    const example = URL_EXAMPLES[f.kind]
+    const urlBox = h('input', { type: 'password', placeholder: example })
+    const server =
+      f.kind !== 'sqlite'
         ? h(
             'div',
             { class: 'stack' },
@@ -303,7 +363,7 @@ function openForm(editing: Editing): void {
                   { class: 'stack' },
                   h('div', { class: 'two' }, field('Host', input('host')), field('Port', input('port', { inputMode: 'numeric' }))),
                   h('div', { class: 'two' }, field('User', input('user')), field('Password', input('password', { type: 'password', placeholder: keep }))),
-                  field('Default database', input('database', { placeholder: 'postgres' })),
+                  field('Default database', input('database', { placeholder: DATABASE_HINTS[f.kind] })),
                   h(
                     'details',
                     { class: 'box', open: f.ssl },
@@ -315,9 +375,10 @@ function openForm(editing: Editing): void {
                       f.ssl ? check('rejectUnauthorized', 'Reject unauthorized', 'Refuse a certificate no trusted CA signed. Turn off only for self-signed servers you trust.') : null,
                       f.ssl ? field('CA certificate (optional)', input('ca', { placeholder: 'C:\\certs\\ca.pem' })) : null
                     )
-                  )
+                  ),
+                  sshSection()
                 )
-              : field('URL', input('url', { type: 'password', placeholder: keep || 'postgres://user:pass@host:5432/db' }))
+              : field('URL', input('url', { type: 'password', placeholder: keep || example }))
           )
         : field('Database file', input('file', { placeholder: 'C:\\path\\app.db' }))
 
@@ -332,7 +393,7 @@ function openForm(editing: Editing): void {
           h('h3', {}, editing.id ? 'Edit connection' : 'New connection')
         ),
         field('Connection type', choice('kind', TYPES)),
-        postgres,
+        server,
         check('readOnly', 'Read-only mode', 'Tidekeeper refuses writes on this connection, whatever Allow writes says.'),
         h('div', { class: 'two' }, field('Connection name', input('name', { placeholder: 'Staging' })), field('Color', choice('color', COLORS))),
         note,
@@ -402,9 +463,18 @@ async function loadTables(): Promise<void> {
   renderTables()
 }
 
-const qualified = (t: TableRef) => (t.schema === 'public' || t.schema === 'main' ? t.name : `${t.schema}.${t.name}`)
-const quote = (name: string) => `"${name.replace(/"/g, '""')}"`
-const sqlName = (t: TableRef) => (t.schema === 'public' || t.schema === 'main' ? quote(t.name) : `${quote(t.schema)}.${quote(t.name)}`)
+const qualified = (t: TableRef) => (['public', 'main', 'dbo'].includes(t.schema) ? t.name : `${t.schema}.${t.name}`)
+/** Quotes a name the way the open database wants it. */
+function quote(name: string): string {
+  const kind = current()?.kind
+  if (kind === 'mysql' || kind === 'mariadb') return `\`${name.replace(/`/g, '``')}\``
+  if (kind === 'mssql') return `[${name.replace(/]/g, ']]')}]`
+  return `"${name.replace(/"/g, '""')}"`
+}
+const DEFAULT_SCHEMAS = ['public', 'main', 'dbo']
+const sqlName = (t: TableRef) => (DEFAULT_SCHEMAS.includes(t.schema) ? quote(t.name) : `${quote(t.schema)}.${quote(t.name)}`)
+/** The first 100 rows of a table, in the open database's syntax. */
+const selectSome = (t: TableRef) => (current()?.kind === 'mssql' ? `SELECT TOP 100 * FROM ${sqlName(t)};` : `SELECT * FROM ${sqlName(t)} LIMIT 100;`)
 
 function renderTables(): void {
   const pane = $('pane-tables')
@@ -434,7 +504,7 @@ function renderTables(): void {
                   title: 'Open SELECT … LIMIT 100 in Query',
                   onclick: () => {
                     showPane('query')
-                    window.dispatchEvent(new CustomEvent('tk:run', { detail: { sql: `SELECT * FROM ${sqlName(t)} LIMIT 100;` } }))
+                    window.dispatchEvent(new CustomEvent('tk:run', { detail: { sql: selectSome(t) } }))
                   }
                 },
                 'Query'

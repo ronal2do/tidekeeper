@@ -42,6 +42,9 @@ function options(t: Target): Record<string, unknown> {
 async function connect(t: Target): Promise<Conn> {
   const mysql = await load()
   const conn = mysql.createConnection(options(t) as never)
+  // A connection that dies emits 'error' with nobody listening, which would end the worker;
+  // the query that was running reports it instead.
+  conn.on('error', () => {})
   await new Promise<void>((resolve, reject) => conn.connect((err) => (err ? reject(err) : resolve())))
   return conn
 }
@@ -51,7 +54,16 @@ async function withConn<T>(t: Target, fn: (conn: Conn) => Promise<T>): Promise<T
   try {
     return await fn(conn)
   } finally {
-    conn.end(() => conn.destroy())
+    close(conn)
+  }
+}
+
+/** Says goodbye to the server; destroys the socket if that fails. */
+function close(conn: Conn): void {
+  try {
+    conn.end(() => {})
+  } catch {
+    conn.destroy()
   }
 }
 
@@ -77,7 +89,8 @@ function readLimited(conn: Conn, sql: string, limit: number, params: unknown[] =
         reject(err)
       }
     })
-    query.on('fields', (fields) => (columns = (fields as unknown as { name: string }[]).map((f) => f.name)))
+    // Statements without rows (CREATE, INSERT …) emit fields with nothing in it.
+    query.on('fields', (fields) => (columns = ((fields as unknown as { name: string }[] | undefined) ?? []).map((f) => f.name)))
     query.on('result', (row) => {
       if (settled) return
       if (Array.isArray(row)) {
@@ -119,7 +132,7 @@ async function run(t: Target, sql: string, opts: RunOptions, params: unknown[] =
     throw readOnlyHint(error)
   } finally {
     if (aborted) conn.destroy()
-    else conn.end(() => conn.destroy())
+    else close(conn)
   }
 }
 

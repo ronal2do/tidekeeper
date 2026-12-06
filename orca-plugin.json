@@ -3,7 +3,7 @@
   "id": "tidekeeper",
   "name": "Tidekeeper",
   "version": "0.3.0",
-  "description": "Browse and query the databases your workspaces use: Postgres and SQLite, found from each worktree's .env.",
+  "description": "A Beekeeper-style database client: Postgres, MySQL, MariaDB, SQL Server, CockroachDB and SQLite, with SSH tunnels, found from each worktree's .env.",
   "engines": {
     "orca": ">=1.4.291"
   },

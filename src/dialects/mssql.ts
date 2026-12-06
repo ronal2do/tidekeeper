@@ -44,7 +44,7 @@ export function parseSqlServerUrl(url: string): Pick<Target, 'host' | 'port' | '
       trust: flag('trustServerCertificate')
     }
   }
-  const [hostPart, ...pairs] = url.replace(/^sqlserver:\/\//i, '').split(';')
+  const [hostPart, ...pairs] = splitOutsideBraces(url.replace(/^sqlserver:\/\//i, ''))
   const kv = Object.fromEntries(
     pairs
       .filter(Boolean)
@@ -64,6 +64,23 @@ export function parseSqlServerUrl(url: string): Pick<Target, 'host' | 'port' | '
     encrypt: bool(kv.encrypt),
     trust: bool(kv.trustservercertificate)
   }
+}
+
+/** Splits on `;` except inside `{…}`, which quotes values holding `;` (`password={a;b}`). */
+function splitOutsideBraces(text: string): string[] {
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '{') depth++
+    else if (text[i] === '}') depth = Math.max(0, depth - 1)
+    else if (text[i] === ';' && depth === 0) {
+      parts.push(text.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(text.slice(start))
+  return parts
 }
 
 function config(t: Target): Record<string, unknown> {
