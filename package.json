@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "vendor": "node -e \"require('fs').rmSync('vendor/shared',{recursive:true,force:true})\" && esbuild vendor/src/pg.mjs vendor/src/mysql.mjs vendor/src/mssql.mjs vendor/src/ssh.mjs --bundle --alias:@azure/identity=./vendor/src/stubs/azure-identity.cjs --alias:iconv-lite=./node_modules/iconv-lite --alias:aws-ssl-profiles=./vendor/src/stubs/aws-ssl-profiles.cjs --platform=node --format=esm --target=node20 --external:pg-native --external:cpu-features --external:*.node --splitting --chunk-names=shared/[name]-[hash] --outdir=vendor --out-extension:.js=.mjs --banner:js=\"import { createRequire as __tkRequire } from 'node:module'; import { fileURLToPath as __tkPath } from 'node:url'; import { dirname as __tkDir } from 'node:path'; const require = __tkRequire(import.meta.url); const __filename = __tkPath(import.meta.url); const __dirname = __tkDir(__filename);\"",
+    "vendor": "node build/bundle.mjs vendor",
     "typecheck": "tsc -p .",
-    "editor": "esbuild editor/src/main.ts --bundle --format=esm --target=es2022 --outfile=editor/dist/editor.js",
-    "build": "npm run vendor && npm run editor"
+    "editor": "node build/bundle.mjs editor",
+    "build": "node build/bundle.mjs"
   },
   "devDependencies": {
     "@codemirror/autocomplete": "^6.20.4",

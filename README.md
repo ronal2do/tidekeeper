@@ -61,16 +61,17 @@ Each driver is bundled on its own in `vendor/` and loads the first time a connec
 | `src/tunnel.ts` | SSH tunnels and bastion hops |
 | `src/protocol.ts`, `src/types.ts` | The panel ↔ worker contract |
 | `editor/panel.html`, `editor/src/app.ts` | The Tidekeeper panel: connections (list and form), and the Tables and Query tabs a connection opens into |
-| `editor/index.html`, `editor/src/main.ts` | The SQL editor: the panel's Query tab and every `.sql` tab; bundled with CodeMirror into `dist/editor.js` |
+| `editor/index.html`, `editor/src/main.ts` | The SQL editor: the panel's Query tab and every `.sql` tab; bundled with CodeMirror into `dist/editor.js` and its chunks |
 | `editor/src/formats.ts`, `editor/src/views.ts` | CSV/JSON/SQL export and CSV/JSON import parsing; the row detail drawer and export control |
-| `vendor/*.mjs` | `pg`, `mysql2`, `mssql` and `ssh2`, bundled one per file by `npm run vendor` (code they share goes in `vendor/shared/`): Orca loads plugins without `node_modules`. The bundles are not minified, so they can be read and diffed against the versions in `package-lock.json` |
+| `vendor/*.mjs` | `pg`, `mysql2`, `mssql` and `ssh2`, bundled one per file by `npm run vendor` (shared code and the biggest packages go in `vendor/shared/`): Orca loads plugins without `node_modules`. The bundles are not minified, so they can be read and diffed against the versions in `package-lock.json` |
+| `build/bundle.mjs` | Builds `vendor/` and `editor/dist/` with esbuild, unminified, and fails if any file reaches 1 MiB |
 | `vendor/src/stubs/` | Small stand-ins for `@azure/identity` and `aws-ssl-profiles`, which the drivers load for sign-in methods Tidekeeper does not offer |
 
 ## Develop
 
 ```sh
 npm install              # dev tools only: esbuild, typescript, CodeMirror and pg for the bundles
-npm run build            # rebuild vendor/*.mjs and editor/dist/editor.js
+npm run build            # rebuild vendor/ and editor/dist/ (build/bundle.mjs)
 npx tsc -p .             # type-check
 orca plugin test .       # worker and editor tests (the worker tests use a real SQLite file)
 orca plugin dev watch .  # loads this folder into Orca; asks you to approve its access first

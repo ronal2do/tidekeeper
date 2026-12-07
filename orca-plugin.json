@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "tidekeeper",
   "name": "Tidekeeper",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "A Beekeeper-style database client: Postgres, MySQL, MariaDB, SQL Server, CockroachDB and SQLite, with SSH tunnels, found from each worktree's .env.",
   "screenshots": [
     {
