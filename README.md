@@ -42,7 +42,7 @@ One sidebar panel. Pick a connection and it opens with **Tables** and **Query** 
 | SQL Server, Azure SQL | [`mssql`](https://github.com/tediousjs/node-mssql) | not yet against a live server |
 | SQLite | Node's built-in `node:sqlite` | SQLite 3.54 |
 
-Each driver is bundled on its own in `vendor/` and loads the first time a connection needs it.
+Each driver is bundled on its own in `vendor/` and loads the first time a connection needs it. SQL Server sign-in uses a SQL login; Microsoft Entra (Azure AD) sign-in is left out of the bundle.
 
 ## Roadmap
 
@@ -63,7 +63,8 @@ Each driver is bundled on its own in `vendor/` and loads the first time a connec
 | `editor/panel.html`, `editor/src/app.ts` | The Tidekeeper panel: connections (list and form), and the Tables and Query tabs a connection opens into |
 | `editor/index.html`, `editor/src/main.ts` | The SQL editor: the panel's Query tab and every `.sql` tab; bundled with CodeMirror into `dist/editor.js` |
 | `editor/src/formats.ts`, `editor/src/views.ts` | CSV/JSON/SQL export and CSV/JSON import parsing; the row detail drawer and export control |
-| `vendor/*.mjs` | `pg`, `mysql2`, `mssql` and `ssh2`, bundled one per file by `npm run vendor`: Orca loads plugins without `node_modules` |
+| `vendor/*.mjs` | `pg`, `mysql2`, `mssql` and `ssh2`, bundled one per file by `npm run vendor` (code they share goes in `vendor/shared/`): Orca loads plugins without `node_modules`. The bundles are not minified, so they can be read and diffed against the versions in `package-lock.json` |
+| `vendor/src/stubs/` | Small stand-ins for `@azure/identity` and `aws-ssl-profiles`, which the drivers load for sign-in methods Tidekeeper does not offer |
 
 ## Develop
 
